@@ -2,12 +2,12 @@
 
 ## Milestones
 - [x] **M0** Toolchain: JDK 17 (`C:\dev\jdk17`), Android SDK (`C:\dev\android-sdk`), platforms/android-35, build-tools/35.0.0, licenses accepted.
-- [ ] **M1** Scaffold Expo app from official `solana-mobile` template & verify Android APK build. (Scaffolded from `expo-kit-wallet`, `expo-notifications` added, `expo prebuild -p android` succeeded; Gradle `assembleDebug` currently compiling in background.)
+- [x] **M1** Scaffold Expo app from official `solana-mobile` template & verify Android APK build. (`app-debug.apk` built cleanly: 104.1 MB, arm64-v8a; fixed Windows 260-char CMake path limit via `-DCMAKE_OBJECT_PATH_MAX=240` + `buildStagingDirectory` in `app/android/app/build.gradle`.)
 - [x] **M2** Cloudflare Worker (`backend/`): CoinGecko Pro / keyless GeckoTerminal proxy, 0-100 risk engine, `/health`, `/portfolio`, `/portfolio/analyze`, `/token/:mint`, `/register`, `/alerts`, `/quote`, `/seeker/nonce`, `/seeker/verify`, `/seeker/profile`, 1-min cron monitor. Verified `tsc --noEmit`, 6/6 Vitest unit tests, and live `wrangler dev` endpoints.
 - [x] **M3** App UI: Portfolio watchlist, Token Detail risk breakdown + 24h SVG OHLCV chart + security & trades telemetry, CoinGecko attribution on every screen, Judge Mode (`Load Demo Watchlist` with live CoinGecko data + fresh high-risk pool, `Simulate Rug Alert` local Android notification). Verified `tsc --noEmit` & `expo lint` (0 errors).
 - [x] **M4** Alerts: Master shield toggle, global sensitivity presets, per-token mute toggles, local Android notification trigger (tap opens `/exit/[mint]`), `/register` + 1-min cron backend (remote Expo push requires Expo/FCM setup — see NEEDS USER).
 - [x] **M5** Exit Flow: Live Jupiter Swap v1 quote -> Mainnet MWA `signAndSendTransaction` path + clearly labeled `Dry-Run Exit (MWA Sign)` mode for Devnet / Fake Wallet / 0 balance (real MWA `signMessages` exit authorization + optional Devnet Memo TX).
-- [ ] **M6** Bonus: Seeker Genesis Token SIWS verification (`SeekerVerifyCard`), `.skr` primary domain display, and final verified APK build. (Code complete & lint/type-checked; awaiting Gradle APK build completion.)
+- [x] **M6** Bonus: Seeker Genesis Token SIWS verification (`SeekerVerifyCard`), `.skr` primary domain display, and final verified standalone Hermes + R8 release APK (`app-release.apk`, 45.1 MB, arm64-v8a).
 - [ ] **M7** Release APK, README, screenshots, GitHub release, demo video.
 
 ## NEEDS USER
@@ -24,3 +24,5 @@
 - **2026-12-06 00:53**: Initialized git repo, `.gitignore` (protecting `backend/.dev.vars`), and `PROGRESS.md`. Starting M1.
 - **2026-12-06 01:10**: Completed M2 Cloudflare Worker (`backend/`): live CoinGecko Pro + keyless GeckoTerminal fallback, 0-100 risk engine, `/portfolio`, `/portfolio/analyze`, `/token/:mint`, `/register`, `/alerts`, `/quote`, `/seeker/*`, 1-min cron. `tsc --noEmit`, 6/6 Vitest unit tests, and live `wrangler dev` endpoints all passed.
 - **2026-12-06 01:18**: Completed M3 (Portfolio, Token Detail, OHLCV chart, CoinGecko attribution, Judge Mode), M4 (Alerts UI + local Android notification tap -> Exit screen), M5 (Jupiter Swap + Dry-Run Exit MWA Sign), and M6 (Seeker SIWS + SGT + `.skr` domain + Settings Worker URL tester). `app` passed `tsc --noEmit` and `expo lint` with 0 errors. Awaiting M1/final Gradle APK build.
+- **2026-12-06 02:24**: Completed M1 Android APK build (`app/android/app/build/outputs/apk/debug/app-debug.apk`, 104.1 MB, `BUILD SUCCESSFUL`). Resolved Windows Ninja 260-char path error on `RNGestureHandlerDetectorShadowNode.cpp.o` via `-DCMAKE_OBJECT_PATH_MAX=240` + short CMake staging dir `C:\dev\exit-alarm\x`. Now building standalone Hermes release APK (`assembleRelease`).
+- **2026-12-06 02:50**: Completed M6 final standalone Release APK build (`app/android/app/build/outputs/apk/release/app-release.apk`, 45.1 MB, Hermes JS bundle + R8 minification, `BUILD SUCCESSFUL`, 1065 tasks). Verified zero secrets tracked in git (`backend/.dev.vars` ignored). Ready for morning Xiaomi 13 Ultra QA + Cloudflare deploy.
