@@ -28,3 +28,6 @@ app/ios/build/
 .DS_Store
 Thumbs.db
 *.log
+
+app/android/.cxx/
+app/android/app/.cxx/

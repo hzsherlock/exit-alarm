@@ -1,0 +1,273 @@
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { useStore } from '@nanostores/react'
+import { useMobileWallet } from '@wallet-ui/react-native-kit'
+import { useRouter } from 'expo-router'
+import { Button } from 'heroui-native/button'
+import { Card } from 'heroui-native/card'
+import { useToast } from 'heroui-native/toast'
+import { useState } from 'react'
+import { Pressable, ScrollView, Switch, Text, View } from 'react-native'
+
+import { useTheme } from '@/features/shell/data-access/use-theme'
+import { formatError } from '@/features/wallet/util/format-error'
+import { registerAlertRules } from './api-client'
+import { triggerSimulatedRugAlert } from './notifications'
+import {
+  $alertRules,
+  $demoMode,
+  $localAlerts,
+  toggleMutedMint,
+  updateAlertRules,
+} from './store'
+import { CoinGeckoAttribution } from './ui/coingecko-attribution'
+import { useExitAlarmPortfolio } from './wallet-tokens'
+
+const SENSITIVITY_PRESETS = [
+  { label: 'Strict (45+)', maxRiskScore: 45, liquidityDropPct: 25, priceDrop1hPct: 15 },
+  { label: 'Balanced (65+)', maxRiskScore: 65, liquidityDropPct: 40, priceDrop1hPct: 25 },
+  { label: 'Critical (75+)', maxRiskScore: 75, liquidityDropPct: 50, priceDrop1hPct: 35 },
+] as const
+
+export function AlertsScreen() {
+  const { account } = useMobileWallet()
+  const router = useRouter()
+  const { tintColor } = useTheme()
+  const { toast } = useToast()
+
+  const rules = useStore($alertRules)
+  const localAlerts = useStore($localAlerts)
+  const demoMode = useStore($demoMode)
+  const portfolioQuery = useExitAlarmPortfolio(demoMode)
+  const tokens = portfolioQuery.data?.tokens ?? []
+
+  const [syncing, setSyncing] = useState(false)
+  const [simulating, setSimulating] = useState(false)
+
+  async function handleSyncToWorker() {
+    if (!account) {
+      toast.show({
+        label: 'Connect wallet first',
+        description: 'Connect your wallet to register server-side cron monitoring.',
+        placement: 'bottom',
+        variant: 'warning',
+      })
+      return
+    }
+
+    setSyncing(true)
+    try {
+      await registerAlertRules({
+        owner: account.address.toString(),
+        rules: {
+          ...rules,
+          watchedMints: tokens.map((t) => t.mint),
+        },
+      })
+      toast.show({
+        label: 'Watchlist synced to Worker',
+        description: `Monitoring ${tokens.length} token(s) on 1-minute cron intervals.`,
+        placement: 'bottom',
+        variant: 'success',
+      })
+    } catch (error) {
+      toast.show({
+        label: 'Sync failed',
+        description: formatError(error),
+        placement: 'bottom',
+        variant: 'danger',
+      })
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function handleSimulateAlert() {
+    if (simulating) return
+    setSimulating(true)
+    try {
+      const event = await triggerSimulatedRugAlert({
+        owner: account?.address.toString() ?? 'demo-watchlist',
+        token: tokens[0] ?? null,
+      })
+      toast.show({
+        label: event.title,
+        description: 'Local Android notification triggered — tap it to open Exit Flow.',
+        placement: 'top',
+        variant: 'danger',
+      })
+    } catch (error) {
+      toast.show({
+        label: 'Notification error',
+        description: formatError(error),
+        placement: 'bottom',
+        variant: 'danger',
+      })
+    } finally {
+      setSimulating(false)
+    }
+  }
+
+  return (
+    <ScrollView
+      className="flex-1 bg-white dark:bg-black"
+      contentContainerClassName="gap-4 px-4 py-3 pb-12"
+    >
+      {/* Master Alarm Control */}
+      <Card className="gap-3 p-4">
+        <View className="flex-row items-center justify-between">
+          <View className="flex-1 gap-0.5">
+            <Text className="text-lg font-bold text-neutral-900 dark:text-white">
+              Rug Pull Shield
+            </Text>
+            <Text className="text-xs text-neutral-500 dark:text-neutral-400">
+              Trigger high-priority alarm on liquidity pull or whale dump.
+            </Text>
+          </View>
+          <Switch
+            onValueChange={(enabled) => updateAlertRules({ enabled })}
+            thumbColor={rules.enabled ? '#EF4444' : '#9CA3AF'}
+            trackColor={{ false: '#374151', true: '#EF444455' }}
+            value={rules.enabled}
+          />
+        </View>
+
+        <View className="gap-2 pt-1">
+          <Text className="text-xs font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+            Global Sensitivity
+          </Text>
+          <View className="flex-row gap-2">
+            {SENSITIVITY_PRESETS.map((preset) => {
+              const active = rules.maxRiskScore === preset.maxRiskScore
+              return (
+                <Button
+                  key={preset.label}
+                  className="flex-1"
+                  onPress={() =>
+                    updateAlertRules({
+                      maxRiskScore: preset.maxRiskScore,
+                      liquidityDropPct: preset.liquidityDropPct,
+                      priceDrop1hPct: preset.priceDrop1hPct,
+                    })
+                  }
+                  size="sm"
+                  variant={active ? 'primary' : 'outline'}
+                >
+                  <Button.Label>{preset.label}</Button.Label>
+                </Button>
+              )
+            })}
+          </View>
+        </View>
+
+        <View className="flex-row justify-between rounded-xl bg-neutral-100 p-3 dark:bg-neutral-900">
+          <Text className="text-xs text-neutral-600 dark:text-neutral-300">
+            {`Triggers: Liq -${rules.liquidityDropPct}% · 1h Drop -${rules.priceDrop1hPct}% · Risk ≥ ${rules.maxRiskScore}`}
+          </Text>
+        </View>
+
+        <View className="flex-row gap-2.5">
+          <Button
+            className="flex-1"
+            isDisabled={simulating}
+            onPress={() => void handleSimulateAlert()}
+            size="sm"
+            variant="danger"
+          >
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons color="#FFFFFF" name="notifications" size={16} />
+              <Button.Label>Simulate Rug Alert</Button.Label>
+            </View>
+          </Button>
+          <Button
+            className="flex-1"
+            isDisabled={syncing}
+            onPress={() => void handleSyncToWorker()}
+            size="sm"
+            variant="outline"
+          >
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons color={tintColor} name="cloud-upload-outline" size={16} />
+              <Button.Label>{syncing ? 'Syncing...' : 'Sync to Worker'}</Button.Label>
+            </View>
+          </Button>
+        </View>
+      </Card>
+
+      {/* Per-Token Toggles */}
+      {tokens.length > 0 ? (
+        <Card className="gap-3 p-4">
+          <Text className="text-xs font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+            Per-Token Watch Toggles
+          </Text>
+          {tokens.map((token) => {
+            const watched = !rules.mutedMints.includes(token.mint)
+            return (
+              <View
+                key={token.mint}
+                className="flex-row items-center justify-between border-t border-neutral-200/70 pt-2.5 dark:border-neutral-800"
+              >
+                <View className="flex-1">
+                  <Text className="text-sm font-bold text-neutral-900 dark:text-white">
+                    {token.symbol}
+                  </Text>
+                  <Text className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {`Risk ${token.risk.score}/100 (${token.risk.level})`}
+                  </Text>
+                </View>
+                <Switch
+                  onValueChange={() => toggleMutedMint(token.mint)}
+                  value={watched}
+                />
+              </View>
+            )
+          })}
+        </Card>
+      ) : null}
+
+      {/* Alert History */}
+      <Card className="gap-3 p-4">
+        <Text className="text-xs font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+          Recent Rug Alarms
+        </Text>
+        {localAlerts.length === 0 ? (
+          <Text className="text-xs text-neutral-500 dark:text-neutral-400">
+            {'No alarms triggered yet. Tap "Simulate Rug Alert" above to test the full notification → one-tap Exit Flow.'}
+          </Text>
+        ) : (
+          localAlerts.map((alert) => (
+            <Pressable
+              key={alert.id}
+              onPress={() =>
+                router.push({
+                  pathname: '/exit/[mint]',
+                  params: {
+                    mint: alert.mint,
+                    symbol: alert.symbol,
+                    priceUsd: String(alert.priceUsd),
+                    riskScore: String(alert.riskScore),
+                    programType: 'demo-watchlist',
+                  },
+                })
+              }
+            >
+              <View className="gap-1 rounded-xl border border-red-500/30 bg-red-500/5 p-3">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-sm font-bold text-red-500">{alert.title}</Text>
+                  <Ionicons color="#EF4444" name="arrow-forward-circle" size={18} />
+                </View>
+                <Text className="text-xs text-neutral-700 dark:text-neutral-300">
+                  {alert.reason}
+                </Text>
+                <Text className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  {`${new Date(alert.triggeredAt).toLocaleTimeString()} · Tap to Exit to USDC`}
+                </Text>
+              </View>
+            </Pressable>
+          ))
+        )}
+      </Card>
+
+      <CoinGeckoAttribution />
+    </ScrollView>
+  )
+}
