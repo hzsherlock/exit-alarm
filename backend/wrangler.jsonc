@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "exit-alarm-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "ALARM_KV",
+      "id": "00000000000000000000000000000000",
+      "preview_id": "00000000000000000000000000000000"
+    }
+  ],
+  "vars": {
+    "COINGECKO_BASE_URL": "https://pro-api.coingecko.com/api/v3/onchain",
+    "COINGECKO_API_HEADER": "x-cg-pro-api-key",
+    "GECKOTERMINAL_BASE_URL": "https://api.geckoterminal.com/api/v2",
+    "SOLANA_RPC_URL": "https://api.mainnet-beta.solana.com",
+    "JUPITER_API_BASE": "https://lite-api.jup.ag/swap/v1",
+    "SIWS_DOMAIN": "exit-alarm.app",
+    "SIWS_URI": "https://exit-alarm.app"
+  }
+}

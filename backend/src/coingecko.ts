@@ -1,0 +1,394 @@
+import type { Env, OhlcvCandle, PoolSummary, RecentTrade } from './types'
+
+export interface OnchainTokenData {
+  mint: string
+  name: string
+  symbol: string
+  decimals: number
+  imageUrl: string | null
+  priceUsd: number
+  fdvUsd: number | null
+  marketCapUsd: number | null
+  totalReserveUsd: number
+  volume24hUsd: number
+  topPools: PoolSummary[]
+}
+
+export interface OnchainTokenInfo {
+  mint: string
+  name: string
+  symbol: string
+  imageUrl: string | null
+  mintAuthority: string
+  freezeAuthority: string
+  isHoneypot: string
+  gtScore: number | null
+  gtVerified: boolean
+  holdersCount: number | null
+  top10Pct: number | null
+  next10Pct: number | null
+  next20Pct: number | null
+  restPct: number | null
+  developerAddress: string | null
+  developerHoldingPct: number | null
+}
+
+export function resolveDataSource(env: Env): {
+  mode: 'coingecko-pro' | 'geckoterminal-keyless'
+  baseUrl: string
+  headers: Record<string, string>
+} {
+  const apiKey = env.COINGECKO_API_KEY?.trim()
+  if (apiKey && apiKey.length > 0) {
+    return {
+      mode: 'coingecko-pro',
+      baseUrl: (env.COINGECKO_BASE_URL || 'https://pro-api.coingecko.com/api/v3/onchain').replace(/\/+$/, ''),
+      headers: {
+        Accept: 'application/json',
+        [env.COINGECKO_API_HEADER || 'x-cg-pro-api-key']: apiKey,
+      },
+    }
+  }
+  return {
+    mode: 'geckoterminal-keyless',
+    baseUrl: (env.GECKOTERMINAL_BASE_URL || 'https://api.geckoterminal.com/api/v2').replace(/\/+$/, ''),
+    headers: {
+      Accept: 'application/json',
+    },
+  }
+}
+
+function toNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+function computePoolAgeHours(createdAt: string | null | undefined): number | null {
+  if (!createdAt) return null
+  const ms = Date.parse(createdAt)
+  if (!Number.isFinite(ms)) return null
+  return Math.max(0, (Date.now() - ms) / 3_600_000)
+}
+
+interface RawPoolResource {
+  id?: string
+  type?: string
+  attributes?: {
+    address?: string
+    name?: string
+    pool_created_at?: string | null
+    base_token_price_usd?: string | null
+    token_price_usd?: string | null
+    reserve_in_usd?: string | null
+    price_change_percentage?: {
+      m5?: string | null
+      h1?: string | null
+      h24?: string | null
+    }
+    transactions?: {
+      h1?: { buys?: number; sells?: number }
+    }
+    volume_usd?: {
+      h24?: string | null
+    }
+  }
+  relationships?: {
+    dex?: { data?: { id?: string } }
+    base_token?: { data?: { id?: string } }
+  }
+}
+
+function parsePoolResource(raw: RawPoolResource): PoolSummary {
+  const attr = raw.attributes ?? {}
+  const createdAt = attr.pool_created_at ?? null
+  return {
+    address: attr.address ?? raw.id?.replace(/^solana_/, '') ?? '',
+    name: attr.name ?? 'Unknown Pool',
+    dex: raw.relationships?.dex?.data?.id ?? 'solana-dex',
+    reserveUsd: toNum(attr.reserve_in_usd) ?? 0,
+    priceUsd: toNum(attr.base_token_price_usd ?? attr.token_price_usd) ?? 0,
+    priceChange5mPct: toNum(attr.price_change_percentage?.m5),
+    priceChange1hPct: toNum(attr.price_change_percentage?.h1),
+    priceChange24hPct: toNum(attr.price_change_percentage?.h24),
+    volume24hUsd: toNum(attr.volume_usd?.h24) ?? 0,
+    buys1h: attr.transactions?.h1?.buys ?? 0,
+    sells1h: attr.transactions?.h1?.sells ?? 0,
+    poolCreatedAt: createdAt,
+    poolAgeHours: computePoolAgeHours(createdAt),
+  }
+}
+
+async function fetchJsonWithCache<T>(
+  env: Env,
+  path: string,
+  cacheTtlSec: number,
+): Promise<T | null> {
+  const source = resolveDataSource(env)
+  const cacheKey = `cg:${source.mode}:${path}`
+
+  if (env.ALARM_KV && cacheTtlSec > 0) {
+    try {
+      const cached = await env.ALARM_KV.get(cacheKey, 'json')
+      if (cached !== null) return cached as T
+    } catch {
+      // Cache read failure should never block live fetch
+    }
+  }
+
+  const url = `${source.baseUrl}${path}`
+  const res = await fetch(url, {
+    headers: {
+      ...source.headers,
+      'User-Agent': 'ExitAlarm-Worker/1.0',
+    },
+  })
+
+  if (!res.ok) {
+    if (res.status === 404) return null
+    throw new Error(`CoinGecko/GeckoTerminal HTTP ${res.status} for ${path}`)
+  }
+
+  const json = (await res.json()) as T
+
+  if (env.ALARM_KV && cacheTtlSec > 0) {
+    try {
+      await env.ALARM_KV.put(cacheKey, JSON.stringify(json), {
+        expirationTtl: Math.max(60, cacheTtlSec),
+      })
+    } catch {
+      // Non-fatal cache write error
+    }
+  }
+
+  return json
+}
+
+export async function fetchTokensMultiWithPools(
+  env: Env,
+  mints: string[],
+): Promise<Map<string, OnchainTokenData>> {
+  const unique = Array.from(new Set(mints.filter(Boolean)))
+  const result = new Map<string, OnchainTokenData>()
+  if (unique.length === 0) return result
+
+  // Batch up to 30 addresses per CoinGecko/GeckoTerminal request
+  for (let i = 0; i < unique.length; i += 30) {
+    const chunk = unique.slice(i, i + 30)
+    const path = `/networks/solana/tokens/multi/${chunk.join(',')}?include=top_pools`
+
+    const payload = await fetchJsonWithCache<{
+      data?: Array<{
+        id?: string
+        attributes?: {
+          address?: string
+          name?: string
+          symbol?: string
+          decimals?: number
+          image_url?: string | null
+          price_usd?: string | null
+          fdv_usd?: string | null
+          market_cap_usd?: string | null
+          total_reserve_in_usd?: string | null
+          volume_usd?: { h24?: string | null }
+        }
+        relationships?: {
+          top_pools?: { data?: Array<{ id?: string }> }
+        }
+      }>
+      included?: RawPoolResource[]
+    }>(env, path, 60)
+
+    if (!payload?.data) continue
+
+    const poolMap = new Map<string, PoolSummary>()
+    for (const inc of payload.included ?? []) {
+      if (inc.id) {
+        poolMap.set(inc.id, parsePoolResource(inc))
+      }
+    }
+
+    for (const item of payload.data) {
+      const attr = item.attributes ?? {}
+      const mint = attr.address ?? item.id?.replace(/^solana_/, '')
+      if (!mint) continue
+
+      const topPools = (item.relationships?.top_pools?.data ?? [])
+        .map((ref) => (ref.id ? poolMap.get(ref.id) : undefined))
+        .filter((p): p is PoolSummary => Boolean(p))
+        .sort((a, b) => b.reserveUsd - a.reserveUsd)
+
+      result.set(mint, {
+        mint,
+        name: attr.name ?? 'Unknown Token',
+        symbol: attr.symbol ?? mint.slice(0, 6),
+        decimals: attr.decimals ?? 6,
+        imageUrl: attr.image_url ?? null,
+        priceUsd: toNum(attr.price_usd) ?? topPools[0]?.priceUsd ?? 0,
+        fdvUsd: toNum(attr.fdv_usd),
+        marketCapUsd: toNum(attr.market_cap_usd),
+        totalReserveUsd: toNum(attr.total_reserve_in_usd) ?? topPools[0]?.reserveUsd ?? 0,
+        volume24hUsd: toNum(attr.volume_usd?.h24) ?? topPools[0]?.volume24hUsd ?? 0,
+        topPools,
+      })
+    }
+  }
+
+  return result
+}
+
+export async function fetchTokenInfo(
+  env: Env,
+  mint: string,
+): Promise<OnchainTokenInfo | null> {
+  const payload = await fetchJsonWithCache<{
+    data?: {
+      attributes?: {
+        address?: string
+        name?: string
+        symbol?: string
+        image_url?: string | null
+        mint_authority?: string | null
+        freeze_authority?: string | null
+        is_honeypot?: string | null
+        gt_score?: number | null
+        gt_verified?: boolean | null
+        developer_address?: string | null
+        developer_holding_percentage?: string | null
+        holders?: {
+          count?: number | null
+          distribution_percentage?: {
+            top_10?: string | null
+            '11_20'?: string | null
+            '21_40'?: string | null
+            rest?: string | null
+          }
+        }
+      }
+    }
+  }>(env, `/networks/solana/tokens/${mint}/info`, 300)
+
+  const attr = payload?.data?.attributes
+  if (!attr) return null
+
+  return {
+    mint: attr.address ?? mint,
+    name: attr.name ?? 'Unknown Token',
+    symbol: attr.symbol ?? mint.slice(0, 6),
+    imageUrl: attr.image_url ?? null,
+    mintAuthority: attr.mint_authority ?? 'unknown',
+    freezeAuthority: attr.freeze_authority ?? 'unknown',
+    isHoneypot: attr.is_honeypot ?? 'unknown',
+    gtScore: toNum(attr.gt_score),
+    gtVerified: Boolean(attr.gt_verified),
+    holdersCount: attr.holders?.count ?? null,
+    top10Pct: toNum(attr.holders?.distribution_percentage?.top_10),
+    next10Pct: toNum(attr.holders?.distribution_percentage?.['11_20']),
+    next20Pct: toNum(attr.holders?.distribution_percentage?.['21_40']),
+    restPct: toNum(attr.holders?.distribution_percentage?.rest),
+    developerAddress: attr.developer_address ?? null,
+    developerHoldingPct: toNum(attr.developer_holding_percentage),
+  }
+}
+
+export async function fetchPoolOhlcv(
+  env: Env,
+  poolAddress: string,
+  timeframe: 'minute' | 'hour' | 'day' = 'hour',
+  limit = 24,
+): Promise<OhlcvCandle[]> {
+  if (!poolAddress) return []
+  const payload = await fetchJsonWithCache<{
+    data?: {
+      attributes?: {
+        ohlcv_list?: number[][]
+      }
+    }
+  }>(env, `/networks/solana/pools/${poolAddress}/ohlcv/${timeframe}?limit=${limit}`, 120)
+
+  const rows = payload?.data?.attributes?.ohlcv_list ?? []
+  return rows
+    .filter((row) => Array.isArray(row) && row.length >= 6)
+    .map((row) => ({
+      timestamp: row[0],
+      open: row[1],
+      high: row[2],
+      low: row[3],
+      close: row[4],
+      volume: row[5],
+    }))
+    .reverse()
+}
+
+export async function fetchPoolTrades(
+  env: Env,
+  poolAddress: string,
+  limit = 15,
+): Promise<RecentTrade[]> {
+  if (!poolAddress) return []
+  const payload = await fetchJsonWithCache<{
+    data?: Array<{
+      attributes?: {
+        tx_hash?: string
+        kind?: string
+        volume_in_usd?: string | null
+        price_from_in_usd?: string | null
+        price_to_in_usd?: string | null
+        block_timestamp?: string
+      }
+    }>
+  }>(env, `/networks/solana/pools/${poolAddress}/trades`, 60)
+
+  return (payload?.data ?? []).slice(0, limit).map((item) => {
+    const attr = item.attributes ?? {}
+    const kind = attr.kind === 'sell' ? 'sell' : 'buy'
+    return {
+      txHash: attr.tx_hash ?? '',
+      kind,
+      volumeUsd: toNum(attr.volume_in_usd) ?? 0,
+      priceUsd: toNum(kind === 'sell' ? attr.price_from_in_usd : attr.price_to_in_usd) ?? 0,
+      timestamp: attr.block_timestamp ?? new Date().toISOString(),
+    }
+  })
+}
+
+export async function fetchFreshHighRiskMint(
+  env: Env,
+): Promise<{ mint: string; symbol: string; demoBalance: number } | null> {
+  try {
+    const payload = await fetchJsonWithCache<{
+      data?: RawPoolResource[]
+    }>(env, '/networks/solana/new_pools?page=1', 120)
+
+    const pools = payload?.data ?? []
+    // Pick a fresh pool that has a valid Solana base token mint & low liquidity (<$25k) or sharp drop
+    for (const pool of pools) {
+      const baseId = pool.relationships?.base_token?.data?.id
+      if (!baseId || !baseId.startsWith('solana_')) continue
+      const mint = baseId.replace(/^solana_/, '')
+      if (mint === 'So11111111111111111111111111111111111111112') continue
+      const reserve = toNum(pool.attributes?.reserve_in_usd) ?? 0
+      const price = toNum(pool.attributes?.base_token_price_usd) ?? 0
+      if (price <= 0) continue
+      const symbol = (pool.attributes?.name ?? 'FRESH').split('/')[0].trim()
+      // Target ~$45 worth of tokens for clear demo visibility
+      const demoBalance = Math.max(100, Math.round(45 / price))
+      if (reserve < 25_000) {
+        return { mint, symbol, demoBalance }
+      }
+    }
+
+    // Fallback: first valid pool in new_pools
+    const first = pools[0]
+    const baseId = first?.relationships?.base_token?.data?.id
+    if (baseId?.startsWith('solana_')) {
+      const mint = baseId.replace(/^solana_/, '')
+      const price = toNum(first.attributes?.base_token_price_usd) ?? 0.001
+      const symbol = (first.attributes?.name ?? 'FRESH').split('/')[0].trim()
+      return { mint, symbol, demoBalance: Math.max(100, Math.round(45 / Math.max(price, 1e-8))) }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
