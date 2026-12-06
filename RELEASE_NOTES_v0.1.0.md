@@ -7,6 +7,7 @@
 ## Download & Integrity
 - **APK File:** `app-release.apk` (Android `arm64-v8a`, standalone Hermes + R8 release build, **46.23 MB**)
 - **SHA-256:** `597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`
+- **Demo Video (2m 08s, Xiaomi 13 Ultra):** https://youtu.be/NZhYBDKf6tI
 - **Live Production API (Cloudflare Worker):** https://exit-alarm-api.exit-alarm-eymen.workers.dev
 
 ---

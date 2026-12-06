@@ -34,3 +34,8 @@ app/android/app/.cxx/
 /x/
 app/.agents/
 app/skills-lock.json
+
+# Demo video & local edit workspace
+screenshots/edit/
+screenshots/*.mp4
+

@@ -4,6 +4,8 @@
 
 Connect your Solana wallet once via Mobile Wallet Adapter (MWA) -> Exit Alarm auto-watches every SPL & Token-2022 token you hold -> computes an explainable **0–100 rug-pull risk score** from live CoinGecko onchain telemetry -> runs a 1-minute Cloudflare Worker cron to detect liquidity pulls, whale dumps, and price crashes -> triggers a high-priority notification -> tap -> one-tap exit to USDC via Jupiter signed with MWA.
 
+- **Demo Video (2m 08s, Live on Xiaomi 13 Ultra):** https://youtu.be/NZhYBDKf6tI
+- **Download Standalone Release APK (`v0.1.0`):** https://github.com/hzsherlock/exit-alarm/releases/tag/v0.1.0
 - **Live Production API (Cloudflare Worker):** https://exit-alarm-api.exit-alarm-eymen.workers.dev
 - **Health Check:** `curl https://exit-alarm-api.exit-alarm-eymen.workers.dev/health`
 - **Live Demo Watchlist Endpoint:** `curl "https://exit-alarm-api.exit-alarm-eymen.workers.dev/portfolio?demo=true"`
@@ -131,5 +133,5 @@ cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 | :---: | :---: | :---: |
 | <img src="./screenshots/04-exit-mwa-signed.png" width="250" alt="MWA Signed Exit Proof" /> | <img src="./screenshots/05-threat-radar.png" width="250" alt="Live Solana Threat Radar" /> | <img src="./screenshots/06-tools-diagnostics.png" width="250" alt="Seeker Pro & MWA Diagnostics" /> |
 
-- **Standalone Release APK (`v0.1.0`):** `app-release.apk` (**46.23 MB**, `arm64-v8a`, SHA-256 `597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`) — attach to GitHub Releases (`RELEASE_NOTES_v0.1.0.md`).
-- **Demo Video (`<= 3 min`):** See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) for the second-by-second 2m 35s recording script.
+- **Standalone Release APK (`v0.1.0`):** [Download `app-release.apk`](https://github.com/hzsherlock/exit-alarm/releases/download/v0.1.0/app-release.apk) (**46.23 MB**, `arm64-v8a`, SHA-256 `597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`) — [GitHub Release v0.1.0](https://github.com/hzsherlock/exit-alarm/releases/tag/v0.1.0).
+- **Demo Video (2m 08s):** [Watch on YouTube](https://youtu.be/NZhYBDKf6tI) (live Xiaomi 13 Ultra capture with English narration & captions; see [DEMO_SCRIPT.md](./DEMO_SCRIPT.md)).
