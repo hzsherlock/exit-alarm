@@ -20,13 +20,14 @@ export const DEFAULT_ALERT_RULES: AlertRules = {
   watchedMints: [],
 }
 
+const DEFAULT_PROD_API_URL = 'https://exit-alarm-api.exit-alarm-eymen.workers.dev'
+
 function resolveDefaultApiBaseUrl(): string {
   const saved = storage.getString(KEY_API_BASE_URL)?.trim()
   if (saved) return saved
   const envUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim()
   if (envUrl) return envUrl
-  if (__DEV__) return 'http://127.0.0.1:8787'
-  return 'http://127.0.0.1:8787'
+  return DEFAULT_PROD_API_URL
 }
 
 function loadJson<T>(key: string, fallback: T): T {
