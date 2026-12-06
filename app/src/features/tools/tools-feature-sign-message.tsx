@@ -15,9 +15,9 @@ export function ToolsFeatureSignMessage({
 
   return (
     <ToolsUiActionCard
-      actionLabel="Sign Message"
-      defaultText="Hello Solana!"
-      description="Sign a message payload with the connected account."
+      actionLabel="Test Exit Intent Signature"
+      defaultText="EXIT_ALARM_READINESS_PING_V1"
+      description="Test MWA off-chain message signing used by Dry-Run Exit mode."
       isLoading={isPending}
       onSubmit={async (text) => {
         const signedPayload = await mutateAsync(text)
@@ -25,10 +25,10 @@ export function ToolsFeatureSignMessage({
         return {
           description: `Signed payload: ${signedPayload}`,
           status: 'success',
-          title: 'Message signed',
+          title: 'MWA Message Signature OK',
         }
       }}
-      title="Sign Message"
+      title="Dry-Run Intent Signer Check"
     />
   )
 }

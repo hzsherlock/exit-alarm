@@ -8,7 +8,7 @@ import {
   saveDeviceRegistration,
 } from './alerts'
 import {
-  fetchFreshHighRiskMint,
+  fetchFreshHighRiskMints,
   fetchPoolOhlcv,
   fetchPoolTrades,
   fetchSolanaRadarPools,
@@ -68,6 +68,7 @@ app.get('/radar', async (c) => {
         sellBuyRatio1h,
         priceChange1hPct: item.priceChange1hPct,
         gtScore: null,
+        gtVerified: item.category === 'new-pool' ? false : null,
         isHoneypot: null,
         developerHoldingPct: null,
       })
@@ -150,6 +151,7 @@ async function buildEnrichedPortfolio(params: {
       sellBuyRatio1h,
       priceChange1hPct: topPool?.priceChange1hPct ?? null,
       gtScore: info?.gtScore ?? null,
+      gtVerified: info ? info.gtVerified : null,
       isHoneypot: info?.isHoneypot ?? null,
       developerHoldingPct: info?.developerHoldingPct ?? null,
     })
@@ -296,17 +298,19 @@ app.get('/portfolio', async (c) => {
       programType: 'demo-watchlist',
       fallbackSymbol: item.fallbackSymbol,
     }))
-    // Add 1 LIVE fresh high-risk Solana pool dynamically from CoinGecko/GeckoTerminal
-    const fresh = await fetchFreshHighRiskMint(c.env)
-    if (fresh && !seeds.some((s) => s.mint === fresh.mint)) {
-      seeds.push({
-        mint: fresh.mint,
-        rawBalance: String(Math.round(fresh.demoBalance * 1e6)),
-        uiBalance: fresh.demoBalance,
-        decimals: 6,
-        programType: 'demo-watchlist',
-        fallbackSymbol: fresh.symbol,
-      })
+    // Add 2 LIVE high-risk fresh Solana pools ranked by danger signals from CoinGecko/GeckoTerminal
+    const freshList = await fetchFreshHighRiskMints(c.env, 2)
+    for (const fresh of freshList) {
+      if (!seeds.some((s) => s.mint === fresh.mint)) {
+        seeds.push({
+          mint: fresh.mint,
+          rawBalance: String(Math.round(fresh.demoBalance * 1e6)),
+          uiBalance: fresh.demoBalance,
+          decimals: 6,
+          programType: 'demo-watchlist',
+          fallbackSymbol: fresh.symbol,
+        })
+      }
     }
   } else {
     try {
@@ -396,6 +400,7 @@ app.get('/token/:mint', async (c) => {
       sellBuyRatio1h,
       priceChange1hPct: primaryPool?.priceChange1hPct ?? null,
       gtScore: info?.gtScore ?? null,
+      gtVerified: info ? info.gtVerified : null,
       isHoneypot: info?.isHoneypot ?? null,
       developerHoldingPct: info?.developerHoldingPct ?? null,
     })

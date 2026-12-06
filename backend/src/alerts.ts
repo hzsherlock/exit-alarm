@@ -137,6 +137,7 @@ export async function runScheduledMonitor(env: Env): Promise<{
         sellBuyRatio1h,
         priceChange1hPct: topPool?.priceChange1hPct ?? null,
         gtScore: info?.gtScore ?? null,
+        gtVerified: info ? info.gtVerified : null,
         isHoneypot: info?.isHoneypot ?? null,
         developerHoldingPct: info?.developerHoldingPct ?? null,
       })

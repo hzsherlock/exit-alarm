@@ -6,7 +6,7 @@
 
 ## Download & Integrity
 - **APK File:** `app-release.apk` (Android `arm64-v8a`, standalone Hermes + R8 release build, **46.23 MB**)
-- **SHA-256:** `099308176DE52F87A58CF322963D2CFB2D35D64F2C43AA07593EF3EB0AE422AD`
+- **SHA-256:** `597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`
 - **Live Production API (Cloudflare Worker):** https://exit-alarm-api.exit-alarm-eymen.workers.dev
 
 ---
@@ -27,7 +27,7 @@ npx solana-mobile@latest device install fakewallet
 npx solana-mobile@latest device install ./app-release.apk
 ```
 1. Open **Exit Alarm** -> tap **Connect Mobile Wallet (MWA)** -> approve in Fake Wallet (or Phantom).
-2. Tap **Load Demo Watchlist** -> fetches real Solana mints (`BONK`, `WIF`, `JUP`, `POPCAT` + 1 live fresh high-risk pool) with **100% live CoinGecko Pro data**.
+2. Tap **Load Demo Watchlist** -> fetches real Solana mints (`BONK`, `WIF`, `JUP`, `POPCAT` + 2 live fresh high-risk pools) with **100% live CoinGecko Pro data**.
 3. Tap **Radar** to inspect live fresh pools or scan any mint; tap any token to view the circular SVG Risk Gauge, 24h OHLCV chart, and risk breakdown.
 4. Tap **Sim Alert** -> tap the Android **"RUG ALARM"** notification -> opens **Exit to USDC**.
 5. Tap **Dry-Run Exit (MWA Sign)** -> executes a real cryptographic MWA signature in Fake Wallet and displays the signed proof.

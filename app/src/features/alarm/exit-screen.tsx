@@ -21,7 +21,7 @@ import { executeWalletSignMessage } from '@/features/wallet/util/execute-wallet-
 import { formatError } from '@/features/wallet/util/format-error'
 import { fetchExitQuote } from './api-client'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
-import { formatPriceUsd, formatTokenBalance } from './ui/format'
+import { asciiUpper, formatPriceUsd, formatTokenBalance } from './ui/format'
 
 const PRESETS = [25, 50, 100] as const
 
@@ -193,15 +193,15 @@ export function ExitFlowScreen() {
         </View>
         <Text className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
           {isDryRunMode
-            ? `Cluster is ${chain.replace('solana:', '').toUpperCase()} or wallet holds 0 real ${symbol}. Dry-Run Exit executes real Mobile Wallet Adapter signing so judges and Fake Wallet testers can verify end-to-end exit authorization safely without Mainnet swap errors.`
+            ? `Cluster is ${asciiUpper(chain.replace('solana:', ''))} or wallet holds 0 real ${symbol}. Dry-Run Exit executes real Mobile Wallet Adapter signing so judges and Fake Wallet testers can verify end-to-end exit authorization safely without Mainnet swap errors.`
             : 'Live Mainnet Jupiter v1 route assembled by the Exit Alarm Worker and signed locally with Mobile Wallet Adapter.'}
         </Text>
       </Card>
 
       {/* Percentage Presets */}
       <Card className="gap-3 p-4">
-        <Text className="text-xs font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-          Exit Allocation
+        <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+          EXIT ALLOCATION
         </Text>
         <View className="flex-row gap-2">
           {PRESETS.map((value) => (
@@ -235,8 +235,8 @@ export function ExitFlowScreen() {
       {/* Jupiter Quote Summary */}
       <Card className="gap-2.5 p-4">
         <View className="flex-row items-center justify-between">
-          <Text className="text-xs font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-            Live Jupiter Route Quote
+          <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+            LIVE JUPITER ROUTE QUOTE
           </Text>
           {quoteQuery.isFetching ? <ActivityIndicator color={tintColor} size="small" /> : null}
         </View>
@@ -350,7 +350,7 @@ export function ExitFlowScreen() {
             {resultState.summary}
           </Text>
           <View className="rounded-lg bg-neutral-100 p-2.5 dark:bg-neutral-900">
-            <Text className="text-[10px] font-semibold text-neutral-500 uppercase">Signature</Text>
+            <Text className="text-[10px] font-semibold text-neutral-500">SIGNATURE</Text>
             <Text className="mt-1 font-mono text-xs text-neutral-800 dark:text-neutral-200" selectable>
               {resultState.signature}
             </Text>

@@ -79,8 +79,8 @@ function withExitAlarmWidget(config) {
   config = withAppBuildGradle(config, (modConfig) => {
     if (!modConfig.modResults.contents.includes('CMAKE_OBJECT_PATH_MAX')) {
       modConfig.modResults.contents = modConfig.modResults.contents.replace(
-        'versionName "0.0.0"',
-        `versionName "0.0.0"\n        externalNativeBuild {\n            cmake {\n                arguments "-DCMAKE_OBJECT_PATH_MAX=240"\n            }\n        }`,
+        /versionName\s+"[^"]+"/,
+        (match) => `${match}\n        externalNativeBuild {\n            cmake {\n                arguments "-DCMAKE_OBJECT_PATH_MAX=240"\n            }\n        }`,
       )
     }
     return modConfig

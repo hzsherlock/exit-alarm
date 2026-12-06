@@ -45,7 +45,7 @@ describe('computeRiskAssessment', () => {
         'mint_authority',
         'freeze_authority',
         'top10_extreme',
-        'low_liquidity',
+        'micro_liquidity',
         'fresh_pool',
         'sell_pressure',
         'price_crash_1h',

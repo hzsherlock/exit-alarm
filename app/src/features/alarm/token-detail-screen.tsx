@@ -12,7 +12,7 @@ import { formatError } from '@/features/wallet/util/format-error'
 import { fetchTokenDetail } from './api-client'
 import { $alertRules, setPriceFloor } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
-import { formatPercent, formatPriceUsd, formatUsdCompact } from './ui/format'
+import { asciiUpper, formatPercent, formatPriceUsd, formatUsdCompact } from './ui/format'
 import { MiniOhlcvChart } from './ui/mini-ohlcv-chart'
 import { RiskGauge } from './ui/risk-gauge'
 
@@ -182,8 +182,8 @@ export function TokenDetailScreen() {
 
       {/* Plain-Language Risk Factors */}
       <Card className="gap-3 p-4">
-        <Text className="text-sm font-bold tracking-wide text-neutral-900 uppercase dark:text-white">
-          Risk Breakdown (0–100 Heuristic)
+        <Text className="text-sm font-bold tracking-wide text-neutral-900 dark:text-white">
+          RISK BREAKDOWN (0–100 HEURISTIC)
         </Text>
         {data.risk.factors.map((factor) => {
           const factorColor =
@@ -215,20 +215,20 @@ export function TokenDetailScreen() {
 
       {/* Onchain Security & Liquidity Grid */}
       <Card className="gap-3 p-4">
-        <Text className="text-sm font-bold tracking-wide text-neutral-900 uppercase dark:text-white">
-          Onchain Security & Pool Telemetry
+        <Text className="text-sm font-bold tracking-wide text-neutral-900 dark:text-white">
+          ONCHAIN SECURITY & POOL TELEMETRY
         </Text>
         <View className="flex-row flex-wrap gap-3">
           <MetricTile label="Liquidity" value={formatUsdCompact(data.liquidityUsd)} />
           <MetricTile label="24h Volume" value={formatUsdCompact(data.volume24hUsd)} />
           <MetricTile
             label="Mint Authority"
-            value={data.security.mintAuthority.toUpperCase()}
+            value={asciiUpper(data.security.mintAuthority)}
             danger={data.security.mintAuthority === 'yes'}
           />
           <MetricTile
             label="Freeze Authority"
-            value={data.security.freezeAuthority.toUpperCase()}
+            value={asciiUpper(data.security.freezeAuthority)}
             danger={data.security.freezeAuthority === 'yes'}
           />
           <MetricTile
@@ -258,8 +258,8 @@ export function TokenDetailScreen() {
       {/* Recent Trades */}
       {data.recentTrades.length > 0 ? (
         <Card className="gap-2.5 p-4">
-          <Text className="text-sm font-bold tracking-wide text-neutral-900 uppercase dark:text-white">
-            Recent DEX Trades (Top Pool)
+          <Text className="text-sm font-bold tracking-wide text-neutral-900 dark:text-white">
+            RECENT DEX TRADES (TOP POOL)
           </Text>
           {data.recentTrades.slice(0, 6).map((trade, idx) => (
             <View
@@ -274,7 +274,7 @@ export function TokenDetailScreen() {
                   width: 42,
                 }}
               >
-                {trade.kind.toUpperCase()}
+                {asciiUpper(trade.kind)}
               </Text>
               <Text className="flex-1 text-xs text-neutral-700 dark:text-neutral-300">
                 {formatUsdCompact(trade.volumeUsd)}

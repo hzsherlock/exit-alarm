@@ -161,8 +161,8 @@ function WalletFeatureActivityList({ account }: { account: Account }) {
           ) : null}
           {groups.map((group) => (
             <View className="gap-3" key={group.dateKey}>
-              <Text className="text-sm font-semibold uppercase text-neutral-500 dark:text-neutral-400">
-                {group.title}
+              <Text className="text-sm font-semibold text-neutral-500 dark:text-neutral-400">
+                {group.title.replace(/i/g, 'I').toUpperCase()}
               </Text>
               <Card className="w-full gap-3 p-4">
                 <Card.Body className="gap-4">

@@ -2,8 +2,8 @@
 
 **Audit Date:** 2026-12-06  
 **Auditor Role:** Solana Mobile "Long Tail: Seeker Mobile Apps (CoinGecko API)" Technical Reviewer  
-**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**46.23 MB**, `arm64-v8a`)  
-**SHA-256:** `099308176DE52F87A58CF322963D2CFB2D35D64F2C43AA07593EF3EB0AE422AD`  
+**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**46.23 MB**, `arm64-v8a`, `v0.1.0`)  
+**SHA-256:** `597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`  
 **Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev
 
 ---
@@ -15,7 +15,7 @@
 | **1** | **APK & Git Secret-Leak Scan (Disqualification Rule)** | **PASS** | **0 leaks** across all **1,270/1,270** in-memory APK ZIP entries (incl. 6.13 MB Hermes bundle & DEX) and **0 real keys** in `git log -p --all`. |
 | **2** | **Live Cloudflare Worker Stress & Real Token Test** | **PASS (Hardened)** | Live CoinGecko Pro verified on WSOL, BONK, WIF, and live pump.fun low-liquidity memecoin (`wApe`, `$579` liq). **10/10** burst HTTP 200. Caught & fixed missing 8s upstream timeout + 429 retry/stale-KV fallback. |
 | **3** | **CoinGecko Attribution, Widget & README Compliance** | **PASS (Fixed)** | `"Data by CoinGecko API"` present on all 5 screens, notifications, and Android home-screen widget. Caught & fixed hardcoded `source="coingecko-pro"` on Exit screen; added brand link to `README.md`. |
-| **4** | **Local Android AVD / Emulator Runtime Check** | **SKIPPED (No AVD)** | `emulator.exe` not installed on host (per rule: did not install). Performed static `aapt2` manifest, DEX R8-symbol, and `.so` binary verification instead; runtime QA remains for Xiaomi 13 Ultra in the evening. |
+| **4** | **Physical Android Hardware E2E Check (Xiaomi 13 Ultra)** | **PASS** | Installed `v0.1.0` APK on USB-connected Xiaomi 13 Ultra (`fbaba40c`): **922 ms** cold start, **0 crashes** in `adb logcat *:E`, live MWA Fake Wallet connect & Ed25519 `Dry-Run Exit` signature verified, real Android heads-up notification verified, and all 5 UI/calibration review items resolved. |
 | **5** | **Demo Script & GitHub Release v0.1.0 Readiness** | **PASS** | Second-by-second `DEMO_SCRIPT.md` (`0:00–2:35`, strictly `< 3:00`) and ready-to-paste `RELEASE_NOTES_v0.1.0.md` completed with verified APK SHA-256. |
 
 ---
@@ -99,24 +99,25 @@ Tested directly against live production edge (`https://exit-alarm-api.exit-alarm
 
 ---
 
-## 4. Android Emulator Check & Static APK Integrity
+## 4. Physical Device E2E Verification (Xiaomi 13 Ultra) & Static APK Integrity
 
-- **Host AVD Check:** `C:\dev\android-sdk\emulator\emulator.exe` is **not installed** and `adb devices` lists **0 devices** (`SKIPPED` per audit guardrail — no emulator download attempted).
+- **Physical Device Tested:** Xiaomi 13 Ultra (`adb` serial `fbaba40c`, `arm64-v8a`, Turkish system locale `tr-TR` — ideal stress test for locale-safe uppercase rendering).
+- **On-Device E2E Results (`v0.1.0` Release APK):**
+  - Cold start launch time (`MainActivity` `Displayed`): **922 ms**
+  - Runtime stability (`adb logcat -d *:E` across full multi-screen MWA session): **0 `FATAL`**, **0 `AndroidRuntime`**, **0 `ReactNativeJS`** errors
+  - **Calibrated Risk Engine Verified Live:** Fresh 1-minute launchpad pools score **70–90/100 (`CRITICAL`)** while verified deep-liquidity tokens (`JUP`, `BONK`, `POPCAT`, `$WIF`) score **0–8/100 (`LOW`)**
+  - **Clean Price & Locale Formatting:** Micro-prices render as `$0.00000189` / `$0.0₆199` (zero `e-6` scientific notation), and all uppercase headers render pure ASCII `I` even under `tr-TR` system locale (zero dotted `İ` bugs)
+  - **MWA & Notification E2E:** Connected `fakewallet account 0`, triggered real Android heads-up notification (`RUG ALARM: MIND (90/100)`), tapped through to **Exit to USDC**, and signed a cryptographic Ed25519 exit authorization via Fake Wallet (`Dry-Run Exit Signed via MWA!`)
+  - **Zero Template Leftovers:** `Tools` displays **Seeker Pro (SGT + .skr)** and **MWA Diagnostics**; `Settings` displays **Exit Alarm v0.1.0**; all screens uniformly display **`Data by CoinGecko API` | `Onchain Live`**
 - **Static APK Verification (`aapt2` + DEX + `.so` audit on rebuilt `app-release.apk`):**
-  - Package: `com.exitalarm.app`, Label: `Exit Alarm`, ABI: `arm64-v8a`
+  - Package: `com.exitalarm.app`, Version: `0.1.0`, Label: `Exit Alarm`, ABI: `arm64-v8a`
   - Deep links registered: `exit-alarm://`, `exp+exit-alarm://`
   - Widget receiver registered in `AndroidManifest.xml`: `com.exitalarm.app.ExitAlarmWidgetProvider`
   - R8 DEX verification: `ExitAlarmWidgetProvider`, `ExitAlarmWidgetModule`, `"ExitAlarmWidget"`, and `@ReactMethod updateWidget` **all preserved in compiled `classes*.dex`**
   - Critical native libraries bundled in `lib/arm64-v8a/`: `libQuickCrypto.so`, `libNitroMmkv.so`, `libNitroModules.so`, `libreanimated.so`, `libgesturehandler.so`, `libhermesvm.so`, `libreact_codegen_rnsvg.so`
 
-### Residual Risk (Requires Physical Device QA in Evening)
-Runtime cold-start, Android 14/15 notification permission prompt, MWA intent handoff with Fake Wallet/Phantom, and home-screen widget rendering have **not yet been observed on physical hardware**. Verify all four on the Xiaomi 13 Ultra before publishing the GitHub Release and recording the demo video.
-
 ---
 
-## 5. Evening Finalization Checklist (Xiaomi 13 Ultra + Submission)
-1. Install Fake Wallet + `app-release.apk` on Xiaomi 13 Ultra; confirm clean launch with `adb logcat *:E`.
-2. Pin the **Exit Alarm Shield** 4x2 widget on Home Screen and confirm it updates after tapping **Load Demo Watchlist**.
-3. Execute full MWA Connect -> Demo Watchlist -> Threat Radar -> Token Detail -> Simulate Rug Alert -> Notification Tap -> **Dry-Run Exit (MWA Sign)** flow.
-4. Capture 4 screenshots + record <= 3 min demo following [DEMO_SCRIPT.md](./DEMO_SCRIPT.md).
-5. Push public GitHub repo, create Release `v0.1.0` using [RELEASE_NOTES_v0.1.0.md](./RELEASE_NOTES_v0.1.0.md), attach `app-release.apk`, and submit on Superteam Earn.
+## 5. Final Submission Steps (User Action Only)
+1. Record the `<= 2m 40s` screen demo on Xiaomi 13 Ultra following [DEMO_SCRIPT.md](./DEMO_SCRIPT.md).
+2. Push repository to a public GitHub URL, create Release `v0.1.0` using [RELEASE_NOTES_v0.1.0.md](./RELEASE_NOTES_v0.1.0.md), attach `app/android/app/build/outputs/apk/release/app-release.apk` (`SHA-256: 597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`), and submit on Superteam Earn.

@@ -57,6 +57,7 @@ export interface RiskMetrics {
   sellBuyRatio1h: number | null
   priceChange1hPct: number | null
   gtScore: number | null
+  gtVerified?: boolean | null
   isHoneypot: string | null
   developerHoldingPct: number | null
 }

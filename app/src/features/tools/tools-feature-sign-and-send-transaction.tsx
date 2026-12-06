@@ -9,9 +9,9 @@ export function ToolsFeatureSignAndSendTransaction(props: UseWalletSignAndSendTr
 
   return (
     <ToolsUiActionCard
-      actionLabel="Sign and Send Transaction"
-      defaultText="Hello Solana!"
-      description="Create a memo transaction and submit it through the wallet."
+      actionLabel="Test Sign & Broadcast"
+      defaultText="ExitAlarm Diagnostics: Emergency Broadcast Check"
+      description="Verify full MWA sign-and-send pipeline against the active Solana RPC cluster."
       isLoading={isPending}
       onSubmit={async (text) => {
         const signature = await mutateAsync(text)
@@ -19,10 +19,10 @@ export function ToolsFeatureSignAndSendTransaction(props: UseWalletSignAndSendTr
         return {
           description: `Signature: ${signature}`,
           status: 'success',
-          title: 'Transaction sent',
+          title: 'Broadcast Pipeline OK',
         }
       }}
-      title="Sign and Send Transaction"
+      title="Emergency Broadcast Check"
     />
   )
 }

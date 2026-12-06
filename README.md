@@ -45,7 +45,7 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
 | `/networks/solana/tokens/{mint}/info` | Security flags (`mint_authority`, `freeze_authority`, `is_honeypot`), `gt_score`, total holders & `top_10` concentration |
 | `/networks/solana/pools/{pool}/ohlcv/hour?limit=24` | 24-hour hourly candles for the native SVG mini-chart on Token Detail |
 | `/networks/solana/pools/{pool}/trades` | Live recent DEX buy/sell trade tape on Token Detail |
-| `/networks/solana/new_pools?page=1` | Dynamically discovers a real, brand-new low-liquidity Solana pool for the Judge Demo Watchlist |
+| `/networks/solana/new_pools?page=1` | Dynamically discovers 2 real, newly launched high-risk Solana pools for the Judge Demo Watchlist & Threat Radar |
 
 **Attribution:** Every screen showing CoinGecko data (`Watchlist`, `Risk Report`, `Threat Radar`, `Alerts`, `Exit to USDC`), every notification body, and the Android home-screen widget display **"[Data by CoinGecko API](https://www.coingecko.com/en/api)"** in accordance with the [CoinGecko Brand Attribution Guide](https://brand.coingecko.com/resources/attribution-guide).
 
@@ -55,14 +55,16 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
 
 | Signal | Points | Plain-Language Explanation |
 | :--- | :---: | :--- |
-| Mint authority not renounced | `+20` | Deployer can still mint unlimited supply |
+| Honeypot flag detected | `+35` | Onchain telemetry flagged honeypot behavior |
+| Mint authority not renounced | `+25` | Deployer can still mint unlimited supply |
 | Freeze authority active | `+15` | Authority can freeze accounts and block exits |
-| Top-10 holder share `> 50%` / `> 80%` | `+15` / `+25` | Concentrated whale ownership increases dump risk |
-| DEX liquidity `< $10,000` | `+15` | Thin pools suffer severe slippage and rapid rug pulls |
-| Pool age `< 24h` | `+10` | Newly created pools have highest rug-pull frequency |
-| 1h sell/buy ratio `> 2.0x` | `+10` | Heavy net sell pressure indicates accelerating exits |
-| 1h price drawdown `< -30%` | `+15` | Active sharp selloff or liquidity drain |
-| Honeypot flag detected | `+25` | Onchain telemetry flagged honeypot behavior |
+| Top-10 holder share `> 50%` / `> 80%` | `+15` / `+25` | Concentrated whale ownership (exempts CoinGecko-verified deep-liquidity protocol treasuries `<= 70%`) |
+| Opaque fresh-launch holders (`< 24h`, unindexed) | `+15` | Unindexed new launch may hide insider wallet clusters |
+| DEX liquidity `< $25,000` / `< $5,000` | `+15` / `+25` | Thin or micro-pools suffer severe slippage and instant liquidity pulls |
+| Pool age `< 24h` / `< 1h` | `+12` / `+20` | Ultra-fresh launchpad pools carry highest sniper & rug frequency |
+| 1h sell/buy ratio `> 1.4x` / `> 2.0x` | `+8` / `+15` | Elevated or heavy net sell pressure indicates accelerating exits |
+| 1h price drawdown `< -15%` / `< -30%` | `+10` / `+20` | Sharp 60-minute selloff or active liquidity drain |
+| Unverified contract & low trust score | `+10` | Unverified metadata on CoinGecko with `gt_score < 50` |
 
 **Cron Alert Triggers (every 1 minute):** Liquidity drop `> 40%` vs last snapshot, 1h price drop `> 25%`, top-10 holder dump `> 5%`, or risk score crossing user sensitivity threshold.
 
@@ -92,7 +94,7 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
    npx solana-mobile@latest device install ./app-release.apk
    ```
 2. Open **Exit Alarm** and tap **Connect Mobile Wallet (MWA)** -> authorize with Fake Wallet (or Phantom).
-3. Because Fake Wallet holds 0 SPL tokens, tap **"Load Demo Watchlist"** -> loads real Solana mints (`BONK`, `WIF`, `JUP`, `POPCAT` + 1 dynamically discovered live fresh pool) with **100% live CoinGecko Pro data**.
+3. Because Fake Wallet holds 0 SPL tokens, tap **"Load Demo Watchlist"** -> loads real Solana mints (`BONK`, `WIF`, `JUP`, `POPCAT` + 2 dynamically discovered live high-risk pools) with **100% live CoinGecko Pro data**.
 4. Tap any token to inspect the **0–100 Risk Breakdown**, **24h OHLCV chart**, security telemetry, and recent DEX trades.
 5. Tap **"Simulate Rug Alert"** -> fires a real Android high-priority notification -> tap the notification to jump directly to **Exit to USDC**.
 6. Tap **"Dry-Run Exit (MWA Sign)"** -> approves a real cryptographic MWA signature in Fake Wallet and displays the signed proof (or switch cluster to Mainnet with real balance to execute a live Jupiter swap).
@@ -119,7 +121,15 @@ cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 
 ---
 
-## Submission Media (Pending Device Capture)
-- **Standalone Release APK:** _Attach `app-release.apk` (45.1 MB, arm64-v8a) on GitHub Releases._
-- **Screenshots (2–4):** _Capture on Xiaomi 13 Ultra: Watchlist, Token Detail + OHLCV, Android Rug Notification, Exit Flow MWA Sign._
-- **Demo Video (<= 3 min):** _See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) for the 2m 30s recording script._
+## Real Device Screenshots (Xiaomi 13 Ultra — Android 15 / HyperOS)
+
+| Watchlist & Critical Risk Gauge | 24h OHLCV & Risk Report | Real Android Rug Notification |
+| :---: | :---: | :---: |
+| <img src="./screenshots/01-watchlist.png" width="250" alt="Watchlist & Critical Risk Gauge" /> | <img src="./screenshots/02-token-ohlcv.png" width="250" alt="Token Detail & 24h OHLCV" /> | <img src="./screenshots/03-rug-alerts.png" width="250" alt="Android Rug Alarm Notification" /> |
+
+| MWA Signed Dry-Run Exit | Live Threat Radar (`/radar`) | Seeker Pro & MWA Diagnostics |
+| :---: | :---: | :---: |
+| <img src="./screenshots/04-exit-mwa-signed.png" width="250" alt="MWA Signed Exit Proof" /> | <img src="./screenshots/05-threat-radar.png" width="250" alt="Live Solana Threat Radar" /> | <img src="./screenshots/06-tools-diagnostics.png" width="250" alt="Seeker Pro & MWA Diagnostics" /> |
+
+- **Standalone Release APK (`v0.1.0`):** `app-release.apk` (**46.23 MB**, `arm64-v8a`, SHA-256 `597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`) — attach to GitHub Releases (`RELEASE_NOTES_v0.1.0.md`).
+- **Demo Video (`<= 3 min`):** See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) for the second-by-second 2m 35s recording script.

@@ -18,7 +18,7 @@ import { formatError } from '@/features/wallet/util/format-error'
 import { triggerSimulatedRugAlert } from './notifications'
 import { $demoMode, $seekerProVerified, setDemoMode } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
-import { formatUsdCompact } from './ui/format'
+import { asciiUpper, formatUsdCompact } from './ui/format'
 import { RiskGauge } from './ui/risk-gauge'
 import { TokenRowCard } from './ui/token-row-card'
 import { useSkrBalance } from './use-skr-balance'
@@ -110,7 +110,7 @@ export function ExitAlarmPortfolioScreen() {
             <View className="flex-row items-center gap-2">
               <View className="rounded-md bg-neutral-200 px-2 py-0.5 dark:bg-neutral-800">
                 <Text className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
-                  {chain.replace('solana:', '').toUpperCase()}
+                  {asciiUpper(chain.replace('solana:', ''))}
                 </Text>
               </View>
               <Pressable
@@ -173,8 +173,8 @@ export function ExitAlarmPortfolioScreen() {
         <View className="flex-1 gap-1.5">
           <View className="flex-row items-center gap-1.5">
             <View className="h-2 w-2 rounded-full bg-green-500" />
-            <Text className="text-xs font-semibold text-neutral-500 uppercase dark:text-neutral-400">
-              Watched Portfolio
+            <Text className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+              WATCHED PORTFOLIO
             </Text>
           </View>
           <Text className="text-3xl font-extrabold text-neutral-900 dark:text-white">
@@ -278,8 +278,8 @@ export function ExitAlarmPortfolioScreen() {
       {portfolio && portfolio.tokens.length > 0 ? (
         <View className="gap-3">
           <View className="flex-row items-center justify-between px-1">
-            <Text className="text-xs font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-              {demoMode ? 'Demo Watchlist (Live Data)' : 'Auto-Watched Holdings'}
+            <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+              {demoMode ? 'DEMO WATCHLIST (LIVE DATA)' : 'AUTO-WATCHED HOLDINGS'}
             </Text>
             <Text className="text-xs text-neutral-500 dark:text-neutral-400">
               Sorted by Risk ↓

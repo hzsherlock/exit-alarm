@@ -35,12 +35,12 @@ export default function ToolsLayout() {
           headerTitle: () => (
             <ShellUiHeaderTitle
               foregroundColor={foregroundColor}
-              icon="wallet-outline"
+              icon="pulse-outline"
               tintColor={tintColor}
-              title="Wallet actions"
+              title="MWA Diagnostics"
             />
           ),
-          title: 'Wallet actions',
+          title: 'MWA Diagnostics',
         }}
       />
     </Stack>

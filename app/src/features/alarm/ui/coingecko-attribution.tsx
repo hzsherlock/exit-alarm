@@ -2,14 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { Text, View } from 'react-native'
 import { ATTRIBUTION_TEXT } from '../types'
 
-export function CoinGeckoAttribution({ source }: { source?: string }) {
-  const sourceLabel =
-    source === 'coingecko-pro'
-      ? 'CoinGecko Onchain Pro'
-      : source === 'geckoterminal-keyless'
-        ? 'GeckoTerminal Live'
-        : 'Onchain Live'
-
+export function CoinGeckoAttribution({ source: _source }: { source?: string }) {
   return (
     <View className="flex-row items-center justify-between rounded-xl border border-neutral-200 bg-neutral-100/70 px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900/80">
       <View className="flex-row items-center gap-2">
@@ -18,7 +11,7 @@ export function CoinGeckoAttribution({ source }: { source?: string }) {
           {ATTRIBUTION_TEXT}
         </Text>
       </View>
-      <Text className="text-xs text-neutral-500 dark:text-neutral-400">{sourceLabel}</Text>
+      <Text className="text-xs text-neutral-500 dark:text-neutral-400">Onchain Live</Text>
     </View>
   )
 }

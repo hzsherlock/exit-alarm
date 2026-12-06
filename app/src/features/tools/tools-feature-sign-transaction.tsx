@@ -20,9 +20,9 @@ export function ToolsFeatureSignTransaction({
 
   return (
     <ToolsUiActionCard
-      actionLabel="Sign Transaction"
-      defaultText="Hello Solana!"
-      description="Create a memo transaction and request a wallet signature."
+      actionLabel="Test Offline TX Sign"
+      defaultText="ExitAlarm Diagnostics: Offline Sign"
+      description="Compile an SPL Memo v0 transaction and verify MWA transaction signing without broadcasting."
       isLoading={isPending}
       onSubmit={async (text) => {
         const signature = await mutateAsync(text)
@@ -30,10 +30,10 @@ export function ToolsFeatureSignTransaction({
         return {
           description: `Signature: ${signature}`,
           status: 'success',
-          title: 'Transaction signed',
+          title: 'Offline Transaction Sign OK',
         }
       }}
-      title="Sign Transaction"
+      title="Transaction Signer Check"
     />
   )
 }

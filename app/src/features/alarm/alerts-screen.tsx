@@ -132,8 +132,8 @@ export function AlertsScreen() {
         </View>
 
         <View className="gap-2 pt-1">
-          <Text className="text-xs font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-            Global Sensitivity
+          <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+            GLOBAL SENSITIVITY
           </Text>
           <View className="flex-row gap-2">
             {SENSITIVITY_PRESETS.map((preset) => {
@@ -196,8 +196,8 @@ export function AlertsScreen() {
       {/* Per-Token Toggles */}
       {tokens.length > 0 ? (
         <Card className="gap-3 p-4">
-          <Text className="text-xs font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-            Per-Token Watch Toggles
+          <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+            PER-TOKEN WATCH TOGGLES
           </Text>
           {tokens.map((token) => {
             const watched = !rules.mutedMints.includes(token.mint)
@@ -226,8 +226,8 @@ export function AlertsScreen() {
 
       {/* Alert History */}
       <Card className="gap-3 p-4">
-        <Text className="text-xs font-bold tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
-          Recent Rug Alarms
+        <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+          RECENT RUG ALARMS
         </Text>
         {localAlerts.length === 0 ? (
           <Text className="text-xs text-neutral-500 dark:text-neutral-400">

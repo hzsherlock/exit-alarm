@@ -471,43 +471,56 @@ export async function fetchSolanaRadarPools(env: Env): Promise<{
   }
 }
 
-export async function fetchFreshHighRiskMint(
+export async function fetchFreshHighRiskMints(
   env: Env,
-): Promise<{ mint: string; symbol: string; demoBalance: number } | null> {
+  count = 2,
+): Promise<{ mint: string; symbol: string; demoBalance: number }[]> {
   try {
     const payload = await fetchJsonWithCache<{
       data?: RawPoolResource[]
-    }>(env, '/networks/solana/new_pools?page=1', 120)
+    }>(env, '/networks/solana/new_pools?page=1', 60)
 
     const pools = payload?.data ?? []
-    // Pick a fresh pool that has a valid Solana base token mint & low liquidity (<$25k) or sharp drop
+    const candidates: {
+      mint: string
+      symbol: string
+      demoBalance: number
+      dangerRank: number
+    }[] = []
+    const seen = new Set<string>()
+
     for (const pool of pools) {
       const baseId = pool.relationships?.base_token?.data?.id
       if (!baseId || !baseId.startsWith('solana_')) continue
       const mint = baseId.replace(/^solana_/, '')
-      if (mint === 'So11111111111111111111111111111111111111112') continue
-      const reserve = toNum(pool.attributes?.reserve_in_usd) ?? 0
-      const price = toNum(pool.attributes?.base_token_price_usd) ?? 0
-      if (price <= 0) continue
-      const symbol = (pool.attributes?.name ?? 'FRESH').split('/')[0].trim()
-      // Target ~$45 worth of tokens for clear demo visibility
-      const demoBalance = Math.max(100, Math.round(45 / price))
-      if (reserve < 25_000) {
-        return { mint, symbol, demoBalance }
-      }
+      if (mint === 'So11111111111111111111111111111111111111112' || seen.has(mint)) continue
+      const parsed = parsePoolResource(pool)
+      if (parsed.priceUsd <= 0) continue
+      seen.add(mint)
+
+      let rank = 0
+      if (parsed.reserveUsd < 5_000) rank += 35
+      else if (parsed.reserveUsd < 25_000) rank += 20
+      if ((parsed.poolAgeHours ?? 99) < 1) rank += 25
+      else if ((parsed.poolAgeHours ?? 99) < 24) rank += 12
+      if ((parsed.priceChange1hPct ?? 0) < -30) rank += 30
+      else if ((parsed.priceChange1hPct ?? 0) < -15) rank += 15
+      const ratio = parsed.buys1h > 0 ? parsed.sells1h / parsed.buys1h : parsed.sells1h
+      if (ratio > 2) rank += 20
+      else if (ratio > 1.4) rank += 10
+
+      const symbol = (parsed.name || 'FRESH').split('/')[0].trim()
+      const demoBalance = Math.max(100, Math.round(45 / parsed.priceUsd))
+      candidates.push({ mint, symbol, demoBalance, dangerRank: rank })
     }
 
-    // Fallback: first valid pool in new_pools
-    const first = pools[0]
-    const baseId = first?.relationships?.base_token?.data?.id
-    if (baseId?.startsWith('solana_')) {
-      const mint = baseId.replace(/^solana_/, '')
-      const price = toNum(first.attributes?.base_token_price_usd) ?? 0.001
-      const symbol = (first.attributes?.name ?? 'FRESH').split('/')[0].trim()
-      return { mint, symbol, demoBalance: Math.max(100, Math.round(45 / Math.max(price, 1e-8))) }
-    }
+    candidates.sort((a, b) => b.dangerRank - a.dangerRank)
+    return candidates.slice(0, count).map(({ mint, symbol, demoBalance }) => ({
+      mint,
+      symbol,
+      demoBalance,
+    }))
   } catch {
-    return null
+    return []
   }
-  return null
 }

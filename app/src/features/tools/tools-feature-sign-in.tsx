@@ -17,20 +17,20 @@ export function ToolsFeatureSignIn({
 
   return (
     <ToolsUiActionCard
-      actionLabel="Sign In"
-      defaultText="We hope you enjoy your stay!"
-      description="Create and sign a Solana Sign-In payload."
+      actionLabel="Run SIWS Self-Test"
+      defaultText="Authorize Exit Alarm emergency shield session"
+      description="Verify Sign-In-With-Solana (SIWS) handshake with your installed mobile wallet."
       isLoading={isPending}
       onSubmit={async (statement) => {
         const result = await mutateAsync(statement)
 
         return {
-          description: `Signed in as ${result.account.address.toString()}. Signature: ${getBase64Decoder().decode(result.signature)}`,
+          description: `Verified ${result.account.address.toString()}. Signature: ${getBase64Decoder().decode(result.signature)}`,
           status: 'success',
-          title: 'Signed in',
+          title: 'SIWS Handshake OK',
         }
       }}
-      title="Sign In"
+      title="SIWS Auth Self-Test"
     />
   )
 }

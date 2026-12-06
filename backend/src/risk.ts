@@ -20,12 +20,17 @@ export function computeRiskAssessment(metrics: RiskMetrics): RiskAssessment {
   const factors: RiskFactor[] = []
   let rawScore = 0
 
+  const isEstablishedVerified =
+    metrics.gtVerified === true &&
+    (metrics.liquidityUsd ?? 0) >= 250_000 &&
+    (metrics.poolAgeHours === null || metrics.poolAgeHours >= 168)
+
   if (metrics.mintAuthorityActive === true) {
-    rawScore += 20
+    rawScore += 25
     factors.push({
       id: 'mint_authority',
       label: 'Mint authority not renounced',
-      points: 20,
+      points: 25,
       severity: 'danger',
       explanation:
         'The token creator can still mint unlimited supply at any time, diluting holders to zero.',
@@ -64,68 +69,147 @@ export function computeRiskAssessment(metrics: RiskMetrics): RiskAssessment {
           'Top 10 wallets control over 80% of supply. A single dump can drain pool liquidity.',
       })
     } else if (metrics.top10HolderPct > 50) {
+      if (isEstablishedVerified && metrics.top10HolderPct <= 70) {
+        factors.push({
+          id: 'top10_protocol_verified',
+          label: `Verified protocol treasury distribution (${metrics.top10HolderPct.toFixed(1)}%)`,
+          points: 0,
+          severity: 'info',
+          explanation:
+            'CoinGecko-verified asset with deep DEX liquidity; top accounts reflect protocol treasury or exchange custody.',
+        })
+      } else {
+        rawScore += 15
+        factors.push({
+          id: 'top10_high',
+          label: `High top-10 holder share (${metrics.top10HolderPct.toFixed(1)}%)`,
+          points: 15,
+          severity: 'warning',
+          explanation:
+            'Top 10 wallets hold more than half of the supply, increasing coordinated dump risk.',
+        })
+      }
+    }
+  } else if (metrics.poolAgeHours !== null && metrics.poolAgeHours < 24) {
+    rawScore += 15
+    factors.push({
+      id: 'unindexed_holders',
+      label: 'Opaque holder distribution (unindexed new launch)',
+      points: 15,
+      severity: 'warning',
+      explanation:
+        'Token launched too recently for verified holder distribution indexing — hidden insider wallet clusters possible.',
+    })
+  }
+
+  if (metrics.liquidityUsd !== null) {
+    if (metrics.liquidityUsd < 5_000) {
+      rawScore += 25
+      factors.push({
+        id: 'micro_liquidity',
+        label: `Critical micro-liquidity ($${Math.round(metrics.liquidityUsd).toLocaleString('en-US')})`,
+        points: 25,
+        severity: 'danger',
+        explanation:
+          'Pool holds under $5,000 in reserves — a single small sell order causes severe slippage or total exit failure.',
+      })
+    } else if (metrics.liquidityUsd < 25_000) {
       rawScore += 15
       factors.push({
-        id: 'top10_high',
-        label: `High top-10 holder share (${metrics.top10HolderPct.toFixed(1)}%)`,
+        id: 'low_liquidity',
+        label: `Thin DEX liquidity ($${Math.round(metrics.liquidityUsd).toLocaleString('en-US')})`,
         points: 15,
         severity: 'warning',
         explanation:
-          'Top 10 wallets hold more than half of the supply, increasing coordinated dump risk.',
+          'Pools under $25,000 experience high slippage and are vulnerable to rapid liquidity pulls.',
       })
     }
   }
 
-  if (metrics.liquidityUsd !== null && metrics.liquidityUsd < 10_000) {
-    rawScore += 15
-    factors.push({
-      id: 'low_liquidity',
-      label: `Thin DEX liquidity ($${Math.round(metrics.liquidityUsd).toLocaleString('en-US')})`,
-      points: 15,
-      severity: 'danger',
-      explanation:
-        'Pools under $10,000 experience severe slippage and are vulnerable to rapid liquidity pulls.',
-    })
+  if (metrics.poolAgeHours !== null) {
+    if (metrics.poolAgeHours < 1) {
+      rawScore += 20
+      const mins = Math.max(1, Math.round(metrics.poolAgeHours * 60))
+      factors.push({
+        id: 'ultra_fresh_pool',
+        label: `Ultra-fresh launch (${mins}m old)`,
+        points: 20,
+        severity: 'danger',
+        explanation:
+          'Pools under 1 hour old carry extreme sniper and instant-rug risk on Solana launchpads.',
+      })
+    } else if (metrics.poolAgeHours < 24) {
+      rawScore += 12
+      factors.push({
+        id: 'fresh_pool',
+        label: `Fresh pool (${metrics.poolAgeHours.toFixed(1)}h old)`,
+        points: 12,
+        severity: 'warning',
+        explanation:
+          'Pools younger than 24 hours have the highest historical rug-pull frequency on Solana.',
+      })
+    }
   }
 
-  if (metrics.poolAgeHours !== null && metrics.poolAgeHours < 24) {
+  if (
+    !isEstablishedVerified &&
+    metrics.gtVerified === false &&
+    (metrics.gtScore === null || metrics.gtScore < 50)
+  ) {
     rawScore += 10
-    const ageText =
-      metrics.poolAgeHours < 1
-        ? `${Math.max(1, Math.round(metrics.poolAgeHours * 60))}m`
-        : `${metrics.poolAgeHours.toFixed(1)}h`
     factors.push({
-      id: 'fresh_pool',
-      label: `Fresh pool (${ageText} old)`,
+      id: 'unverified_contract',
+      label: 'Unverified token metadata & low trust score',
       points: 10,
       severity: 'warning',
-      explanation:
-        'Pools younger than 24 hours have the highest historical rug-pull frequency on Solana.',
+      explanation: 'Token is not verified on CoinGecko and lacks established trust telemetry.',
     })
   }
 
-  if (metrics.sellBuyRatio1h !== null && metrics.sellBuyRatio1h > 2) {
-    rawScore += 10
-    factors.push({
-      id: 'sell_pressure',
-      label: `Heavy 1h sell pressure (${metrics.sellBuyRatio1h.toFixed(1)}x sells/buys)`,
-      points: 10,
-      severity: 'warning',
-      explanation:
-        'More than twice as many sells as buys in the last hour indicates accelerating exit flow.',
-    })
+  if (metrics.sellBuyRatio1h !== null) {
+    if (metrics.sellBuyRatio1h > 2) {
+      rawScore += 15
+      factors.push({
+        id: 'sell_pressure',
+        label: `Heavy 1h sell pressure (${metrics.sellBuyRatio1h.toFixed(1)}x sells/buys)`,
+        points: 15,
+        severity: 'danger',
+        explanation:
+          'More than twice as many sells as buys in the last hour indicates accelerating exit flow.',
+      })
+    } else if (metrics.sellBuyRatio1h > 1.4) {
+      rawScore += 8
+      factors.push({
+        id: 'elevated_sells',
+        label: `Elevated 1h sell ratio (${metrics.sellBuyRatio1h.toFixed(1)}x sells/buys)`,
+        points: 8,
+        severity: 'warning',
+        explanation: 'Sell transactions noticeably outnumber buys over the past hour.',
+      })
+    }
   }
 
-  if (metrics.priceChange1hPct !== null && metrics.priceChange1hPct < -30) {
-    rawScore += 15
-    factors.push({
-      id: 'price_crash_1h',
-      label: `Sharp 1h drawdown (${metrics.priceChange1hPct.toFixed(1)}%)`,
-      points: 15,
-      severity: 'danger',
-      explanation:
-        'Price dropped over 30% in the past hour — potential whale exit or liquidity drain in progress.',
-    })
+  if (metrics.priceChange1hPct !== null) {
+    if (metrics.priceChange1hPct < -30) {
+      rawScore += 20
+      factors.push({
+        id: 'price_crash_1h',
+        label: `Sharp 1h crash (${metrics.priceChange1hPct.toFixed(1)}%)`,
+        points: 20,
+        severity: 'danger',
+        explanation:
+          'Price dropped over 30% in the past hour — active whale dump or liquidity drain in progress.',
+      })
+    } else if (metrics.priceChange1hPct < -15) {
+      rawScore += 10
+      factors.push({
+        id: 'price_drop_1h',
+        label: `1h drawdown (${metrics.priceChange1hPct.toFixed(1)}%)`,
+        points: 10,
+        severity: 'warning',
+        explanation: 'Significant downward momentum over the last 60 minutes.',
+      })
+    }
   }
 
   if (metrics.isHoneypot === 'yes') {

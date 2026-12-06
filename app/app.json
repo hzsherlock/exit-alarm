@@ -20,6 +20,7 @@
       "icon": "./assets/expo.icon"
     },
     "name": "Exit Alarm",
+    "version": "0.1.0",
     "orientation": "portrait",
     "plugins": [
       [
