@@ -12,6 +12,7 @@ import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-
 import { formatError } from '@/features/wallet/util/format-error'
 import { requestSiwsNonce, verifySiwsSeeker } from './api-client'
 import { $seekerProVerified, setSeekerProVerified } from './store'
+import { useSkrBalance } from './use-skr-balance'
 
 export function SeekerVerifyCard() {
   const { account, signIn } = useMobileWallet()
@@ -25,6 +26,7 @@ export function SeekerVerifyCard() {
   const sgtQuery = useHasSeekerGenesisToken(
     account?.address ?? ('11111111111111111111111111111111' as never),
   )
+  const skrBalanceQuery = useSkrBalance(account?.address)
 
   async function handleVerifySeekerPro() {
     if (!account) return
@@ -91,6 +93,9 @@ export function SeekerVerifyCard() {
           </Text>
           <Text className="text-xs text-neutral-500 dark:text-neutral-400">
             {`Onchain SGT Preview: ${sgtQuery.data ? 'Detected' : 'Not detected on wallet'}`}
+          </Text>
+          <Text className="text-xs text-neutral-500 dark:text-neutral-400">
+            {`SKR Balance (Mainnet): ${(skrBalanceQuery.data ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} SKR`}
           </Text>
         </View>
       ) : null}

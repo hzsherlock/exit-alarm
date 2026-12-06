@@ -20,6 +20,7 @@ import { $demoMode, $seekerProVerified, setDemoMode } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
 import { formatUsdCompact, riskColorHex } from './ui/format'
 import { TokenRowCard } from './ui/token-row-card'
+import { useSkrBalance } from './use-skr-balance'
 import { useExitAlarmPortfolio } from './wallet-tokens'
 
 export function ExitAlarmPortfolioScreen() {
@@ -42,9 +43,11 @@ export function ExitAlarmPortfolioScreen() {
   const sgtQuery = useHasSeekerGenesisToken(
     account?.address ?? ('11111111111111111111111111111111' as never),
   )
+  const skrBalanceQuery = useSkrBalance(account?.address)
 
   const skrDomain = account ? skrDomainQuery.data : null
   const isSeekerPro = Boolean(account && (seekerProVerified || sgtQuery.data))
+  const skrBalance = skrBalanceQuery.data ?? 0
 
   const highestRiskScore = portfolio?.highestRiskScore ?? 0
   const highestRiskColor = riskColorHex(highestRiskScore)
@@ -126,6 +129,9 @@ export function ExitAlarmPortfolioScreen() {
                 Standard Shield
               </Chip>
             )}
+            <Chip color="default" size="sm" variant="soft">
+              {`SKR: ${skrBalance.toLocaleString('en-US', { maximumFractionDigits: 2 })}`}
+            </Chip>
             {demoMode ? (
               <Chip color="warning" size="sm" variant="soft">
                 Demo Watchlist (Live CoinGecko)

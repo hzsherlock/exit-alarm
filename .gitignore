@@ -32,3 +32,5 @@ Thumbs.db
 app/android/.cxx/
 app/android/app/.cxx/
 /x/
+app/.agents/
+app/skills-lock.json
