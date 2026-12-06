@@ -47,7 +47,8 @@
         {
           "color": "#EF4444"
         }
-      ]
+      ],
+      "./plugins/with-exit-alarm-widget"
     ],
     "scheme": "exit-alarm",
     "slug": "exit-alarm",

@@ -30,6 +30,20 @@ export default function WalletLayout() {
         }}
       />
       <Stack.Screen
+        name="radar"
+        options={{
+          headerTitle: () => (
+            <ShellUiHeaderTitle
+              foregroundColor={foregroundColor}
+              icon="radio-outline"
+              tintColor="#EF4444"
+              title="Threat Radar"
+            />
+          ),
+          title: 'Threat Radar',
+        }}
+      />
+      <Stack.Screen
         name="token/[mint]"
         options={{
           headerTitle: () => (

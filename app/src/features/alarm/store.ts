@@ -16,6 +16,7 @@ export const DEFAULT_ALERT_RULES: AlertRules = {
   liquidityDropPct: 40,
   priceDrop1hPct: 25,
   topHolderDropPct: 5,
+  priceThresholds: {},
   mutedMints: [],
   watchedMints: [],
 }
@@ -73,6 +74,17 @@ export function toggleMutedMint(mint: string) {
     ? current.mutedMints.filter((m) => m !== mint)
     : [...current.mutedMints, mint]
   updateAlertRules({ mutedMints })
+}
+
+export function setPriceFloor(mint: string, floorUsd: number | null) {
+  const current = $alertRules.get()
+  const nextThresholds = { ...(current.priceThresholds ?? {}) }
+  if (floorUsd === null || !Number.isFinite(floorUsd) || floorUsd <= 0) {
+    delete nextThresholds[mint]
+  } else {
+    nextThresholds[mint] = floorUsd
+  }
+  updateAlertRules({ priceThresholds: nextThresholds })
 }
 
 export function prependLocalAlert(event: AlertEvent) {

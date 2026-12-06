@@ -6,7 +6,7 @@ import { Button } from 'heroui-native/button'
 import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
 import { useToast } from 'heroui-native/toast'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
 
 import { useTheme } from '@/features/shell/data-access/use-theme'
@@ -18,10 +18,12 @@ import { formatError } from '@/features/wallet/util/format-error'
 import { triggerSimulatedRugAlert } from './notifications'
 import { $demoMode, $seekerProVerified, setDemoMode } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
-import { formatUsdCompact, riskColorHex } from './ui/format'
+import { formatUsdCompact } from './ui/format'
+import { RiskGauge } from './ui/risk-gauge'
 import { TokenRowCard } from './ui/token-row-card'
 import { useSkrBalance } from './use-skr-balance'
 import { useExitAlarmPortfolio } from './wallet-tokens'
+import { syncAndroidHomeWidget } from './widget-bridge'
 
 export function ExitAlarmPortfolioScreen() {
   const wallet = useMobileWallet()
@@ -50,8 +52,12 @@ export function ExitAlarmPortfolioScreen() {
   const skrBalance = skrBalanceQuery.data ?? 0
 
   const highestRiskScore = portfolio?.highestRiskScore ?? 0
-  const highestRiskColor = riskColorHex(highestRiskScore)
   const riskiestToken = portfolio?.tokens?.[0] ?? null
+  const highestRiskLevel = riskiestToken?.risk.level ?? 'LOW'
+
+  useEffect(() => {
+    syncAndroidHomeWidget(portfolio)
+  }, [portfolio])
 
   async function handleSimulateAlert() {
     if (simulating) return
@@ -162,46 +168,53 @@ export function ExitAlarmPortfolioScreen() {
         </Card>
       )}
 
-      {/* Portfolio Risk & Value Summary */}
-      <View className="flex-row gap-3">
-        <Card className="flex-1 gap-1 p-4">
-          <Text className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-            Watched Value
-          </Text>
-          <Text className="text-2xl font-bold text-neutral-900 dark:text-white">
+      {/* Portfolio Risk & Value Summary Hero */}
+      <Card className="flex-row items-center justify-between gap-4 p-4">
+        <View className="flex-1 gap-1.5">
+          <View className="flex-row items-center gap-1.5">
+            <View className="h-2 w-2 rounded-full bg-green-500" />
+            <Text className="text-xs font-semibold text-neutral-500 uppercase dark:text-neutral-400">
+              Watched Portfolio
+            </Text>
+          </View>
+          <Text className="text-3xl font-extrabold text-neutral-900 dark:text-white">
             {portfolio ? formatUsdCompact(portfolio.totalUsdValue) : '—'}
           </Text>
           <Text className="text-xs text-neutral-500 dark:text-neutral-400">
-            {portfolio ? `${portfolio.solBalance.toFixed(2)} SOL + ${portfolio.tokens.length} SPL` : 'Loading...'}
+            {portfolio
+              ? `${portfolio.solBalance.toFixed(2)} SOL · ${portfolio.tokens.length} SPL monitored`
+              : 'Scanning live balances...'}
           </Text>
-        </Card>
-
-        <Card className="flex-1 gap-1 p-4">
-          <Text className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-            Highest Risk
+          <Text className="text-xs font-medium text-neutral-600 dark:text-neutral-300" numberOfLines={1}>
+            {riskiestToken ? `Top threat: ${riskiestToken.symbol} (${riskiestToken.risk.score}/100)` : 'All holdings clear'}
           </Text>
-          <Text style={{ color: highestRiskColor, fontSize: 26, fontWeight: '800' }}>
-            {portfolio ? `${highestRiskScore}/100` : '—'}
-          </Text>
-          <Text className="text-xs text-neutral-500 dark:text-neutral-400" numberOfLines={1}>
-            {riskiestToken ? `Top threat: ${riskiestToken.symbol}` : 'No SPL threats'}
-          </Text>
-        </Card>
-      </View>
+        </View>
+        <RiskGauge level={highestRiskLevel} score={highestRiskScore} size={86} />
+      </Card>
 
       {/* Judge Mode & Quick Action Controls */}
-      <View className="flex-row gap-2.5">
+      <View className="flex-row gap-2">
         <Button
           className="flex-1"
           onPress={() => setDemoMode(!demoMode)}
           size="sm"
           variant={demoMode ? 'primary' : 'outline'}
         >
-          <View className="flex-row items-center gap-1.5">
-            <Ionicons color={demoMode ? '#FFFFFF' : tintColor} name="pulse-outline" size={16} />
-            <Button.Label>
-              {demoMode ? 'My Wallet' : 'Load Demo Watchlist'}
-            </Button.Label>
+          <View className="flex-row items-center gap-1">
+            <Ionicons color={demoMode ? '#FFFFFF' : tintColor} name="pulse-outline" size={15} />
+            <Button.Label>{demoMode ? 'My Wallet' : 'Demo List'}</Button.Label>
+          </View>
+        </Button>
+
+        <Button
+          className="flex-1"
+          onPress={() => router.push('/radar')}
+          size="sm"
+          variant="outline"
+        >
+          <View className="flex-row items-center gap-1">
+            <Ionicons color={tintColor} name="radio-outline" size={15} />
+            <Button.Label>Radar</Button.Label>
           </View>
         </Button>
 
@@ -212,9 +225,9 @@ export function ExitAlarmPortfolioScreen() {
           size="sm"
           variant="danger-soft"
         >
-          <View className="flex-row items-center gap-1.5">
-            <Ionicons color="#EF4444" name="notifications-outline" size={16} />
-            <Button.Label>Simulate Rug Alert</Button.Label>
+          <View className="flex-row items-center gap-1">
+            <Ionicons color="#EF4444" name="notifications-outline" size={15} />
+            <Button.Label>Sim Alert</Button.Label>
           </View>
         </Button>
       </View>

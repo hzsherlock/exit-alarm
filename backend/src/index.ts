@@ -11,6 +11,7 @@ import {
   fetchFreshHighRiskMint,
   fetchPoolOhlcv,
   fetchPoolTrades,
+  fetchSolanaRadarPools,
   fetchTokenInfo,
   fetchTokensMultiWithPools,
   resolveDataSource,
@@ -49,6 +50,49 @@ app.get('/health', (c) => {
     attribution: ATTRIBUTION_TEXT,
     timestamp: new Date().toISOString(),
   })
+})
+
+app.get('/radar', async (c) => {
+  const source = resolveDataSource(c.env)
+  try {
+    const { newPools, trendingPools } = await fetchSolanaRadarPools(c.env)
+    const scoreItem = (item: (typeof newPools)[number]) => {
+      const sellBuyRatio1h =
+        item.buys1h > 0 ? item.sells1h / item.buys1h : item.sells1h > 0 ? item.sells1h : null
+      const risk = computeRiskAssessment({
+        mintAuthorityActive: null,
+        freezeAuthorityActive: null,
+        top10HolderPct: null,
+        liquidityUsd: item.liquidityUsd,
+        poolAgeHours: item.poolAgeHours,
+        sellBuyRatio1h,
+        priceChange1hPct: item.priceChange1hPct,
+        gtScore: null,
+        isHoneypot: null,
+        developerHoldingPct: null,
+      })
+      return { ...item, risk }
+    }
+
+    const scoredNew = newPools.map(scoreItem).sort((a, b) => b.risk.score - a.risk.score)
+    const scoredTrending = trendingPools.map(scoreItem).sort((a, b) => b.risk.score - a.risk.score)
+
+    return c.json({
+      newPools: scoredNew,
+      trendingPools: scoredTrending,
+      source: source.mode,
+      attribution: ATTRIBUTION_TEXT,
+      updatedAt: new Date().toISOString(),
+    })
+  } catch (err) {
+    return c.json(
+      {
+        error: 'Failed to load Solana Threat Radar.',
+        details: err instanceof Error ? err.message : String(err),
+      },
+      502,
+    )
+  }
 })
 
 async function buildEnrichedPortfolio(params: {

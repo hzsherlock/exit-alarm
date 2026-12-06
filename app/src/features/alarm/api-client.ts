@@ -4,6 +4,7 @@ import type {
   AlertRules,
   ExitQuoteResponse,
   PortfolioResponse,
+  RadarResponse,
   SeekerVerifyResult,
   TokenDetailResponse,
 } from './types'
@@ -124,6 +125,10 @@ export function verifySiwsSeeker(params: {
     method: 'POST',
     body: JSON.stringify(params),
   })
+}
+
+export function fetchThreatRadar(): Promise<RadarResponse> {
+  return apiJson<RadarResponse>('/radar')
 }
 
 export function checkWorkerHealth(): Promise<{

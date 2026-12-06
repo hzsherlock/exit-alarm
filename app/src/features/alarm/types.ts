@@ -144,8 +144,36 @@ export interface AlertRules {
   liquidityDropPct: number
   priceDrop1hPct: number
   topHolderDropPct: number
+  priceThresholds?: Record<string, number>
   mutedMints: string[]
   watchedMints: string[]
+}
+
+export interface RadarPoolItem {
+  mint: string
+  poolAddress: string
+  symbol: string
+  pairName: string
+  dex: string
+  priceUsd: number
+  liquidityUsd: number
+  volume24hUsd: number
+  priceChange5mPct: number | null
+  priceChange1hPct: number | null
+  priceChange24hPct: number | null
+  buys1h: number
+  sells1h: number
+  poolAgeHours: number | null
+  category: 'new-pool' | 'trending'
+  risk: RiskAssessment
+}
+
+export interface RadarResponse {
+  newPools: RadarPoolItem[]
+  trendingPools: RadarPoolItem[]
+  source: 'coingecko-pro' | 'geckoterminal-keyless'
+  attribution: string
+  updatedAt: string
 }
 
 export interface AlertEvent {

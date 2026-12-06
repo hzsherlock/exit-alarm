@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { Button } from 'heroui-native/button'
@@ -9,10 +10,11 @@ import { useTheme } from '@/features/shell/data-access/use-theme'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { formatError } from '@/features/wallet/util/format-error'
 import { fetchTokenDetail } from './api-client'
+import { $alertRules, setPriceFloor } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
-import { formatPercent, formatPriceUsd, formatUsdCompact, riskColorHex } from './ui/format'
+import { formatPercent, formatPriceUsd, formatUsdCompact } from './ui/format'
 import { MiniOhlcvChart } from './ui/mini-ohlcv-chart'
-import { RiskBadge } from './ui/risk-badge'
+import { RiskGauge } from './ui/risk-gauge'
 
 export function TokenDetailScreen() {
   const { mint, rawBalance, uiBalance, programType } = useLocalSearchParams<{
@@ -23,8 +25,10 @@ export function TokenDetailScreen() {
   }>()
   const router = useRouter()
   const { tintColor } = useTheme()
+  const rules = useStore($alertRules)
 
   const tokenMint = Array.isArray(mint) ? mint[0] : (mint ?? '')
+  const activeFloor = rules.priceThresholds?.[tokenMint] ?? null
 
   const detailQuery = useQuery({
     queryKey: ['exit-alarm-token-detail', tokenMint],
@@ -64,7 +68,6 @@ export function TokenDetailScreen() {
   }
 
   const primaryPool = data.topPools[0] ?? null
-  const riskColor = riskColorHex(data.risk.score)
   const change1hColor =
     data.priceChange1hPct === null ? '#9CA3AF' : data.priceChange1hPct >= 0 ? '#22C55E' : '#EF4444'
 
@@ -80,48 +83,34 @@ export function TokenDetailScreen() {
         />
       }
     >
-      {/* Header Summary Card */}
-      <Card className="gap-3 p-4">
-        <View className="flex-row items-start justify-between gap-2">
-          <View className="flex-1">
+      {/* Header Summary Card with Circular SVG Risk Gauge */}
+      <Card className="gap-3.5 p-4">
+        <View className="flex-row items-center justify-between gap-3">
+          <View className="flex-1 gap-1">
             <Text className="text-2xl font-extrabold text-neutral-900 dark:text-white">
               {data.symbol}
             </Text>
             <Text className="text-xs text-neutral-500 dark:text-neutral-400">
               {`${data.name} · ${ellipsify(data.mint, 6)}`}
             </Text>
+            <Text className="pt-1 text-2xl font-bold text-neutral-900 dark:text-white">
+              {formatPriceUsd(data.priceUsd)}
+            </Text>
+            <View className="flex-row items-center gap-3">
+              <Text style={{ color: change1hColor, fontSize: 12, fontWeight: '700' }}>
+                {`1h: ${formatPercent(data.priceChange1hPct)}`}
+              </Text>
+              <Text className="text-xs text-neutral-500 dark:text-neutral-400">
+                {`24h: ${formatPercent(data.priceChange24hPct)}`}
+              </Text>
+            </View>
           </View>
-          <RiskBadge level={data.risk.level} score={data.risk.score} />
+          <RiskGauge level={data.risk.level} score={data.risk.score} size={92} strokeWidth={9} />
         </View>
 
-        <View className="flex-row items-baseline justify-between">
-          <Text className="text-3xl font-bold text-neutral-900 dark:text-white">
-            {formatPriceUsd(data.priceUsd)}
-          </Text>
-          <View className="flex-row items-center gap-3">
-            <Text style={{ color: change1hColor, fontSize: 13, fontWeight: '700' }}>
-              {`1h: ${formatPercent(data.priceChange1hPct)}`}
-            </Text>
-            <Text className="text-xs text-neutral-500 dark:text-neutral-400">
-              {`24h: ${formatPercent(data.priceChange24hPct)}`}
-            </Text>
-          </View>
-        </View>
-
-        {/* Risk Meter Bar */}
-        <View className="gap-1">
-          <View className="h-2.5 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
-            <View
-              style={{
-                width: `${Math.max(4, data.risk.score)}%`,
-                height: '100%',
-                backgroundColor: riskColor,
-                borderRadius: 999,
-              }}
-            />
-          </View>
-          <Text className="text-xs text-neutral-600 dark:text-neutral-300">{data.risk.summary}</Text>
-        </View>
+        <Text className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+          {data.risk.summary}
+        </Text>
 
         <Button
           onPress={() =>
@@ -147,6 +136,43 @@ export function TokenDetailScreen() {
             <Button.Label>{`Exit ${data.symbol} to USDC`}</Button.Label>
           </View>
         </Button>
+      </Card>
+
+      {/* User-Defined Price Floor Alarm */}
+      <Card className="gap-2.5 p-4">
+        <View className="flex-row items-center justify-between">
+          <View className="flex-row items-center gap-2">
+            <Ionicons color="#EAB308" name="trending-down-outline" size={18} />
+            <Text className="text-sm font-bold text-neutral-900 dark:text-white">
+              Price Floor Alarm
+            </Text>
+          </View>
+          <Text className="text-xs font-semibold text-amber-500">
+            {activeFloor ? `Armed @ ${formatPriceUsd(activeFloor)}` : 'Not armed'}
+          </Text>
+        </View>
+        <View className="flex-row gap-2">
+          {([15, 25, 40] as const).map((dropPct) => {
+            const target = data.priceUsd * (1 - dropPct / 100)
+            const isActive = activeFloor !== null && Math.abs(activeFloor - target) / Math.max(target, 1e-12) < 0.03
+            return (
+              <Button
+                key={dropPct}
+                className="flex-1"
+                onPress={() => setPriceFloor(tokenMint, target)}
+                size="sm"
+                variant={isActive ? 'primary' : 'outline'}
+              >
+                <Button.Label>{`-${dropPct}%`}</Button.Label>
+              </Button>
+            )
+          })}
+          {activeFloor ? (
+            <Button onPress={() => setPriceFloor(tokenMint, null)} size="sm" variant="danger-soft">
+              <Button.Label>Off</Button.Label>
+            </Button>
+          ) : null}
+        </View>
       </Card>
 
       {/* Mini OHLCV Chart */}

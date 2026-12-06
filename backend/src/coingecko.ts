@@ -352,6 +352,82 @@ export async function fetchPoolTrades(
   })
 }
 
+export interface RadarPoolItem {
+  mint: string
+  poolAddress: string
+  symbol: string
+  pairName: string
+  dex: string
+  priceUsd: number
+  liquidityUsd: number
+  volume24hUsd: number
+  priceChange5mPct: number | null
+  priceChange1hPct: number | null
+  priceChange24hPct: number | null
+  buys1h: number
+  sells1h: number
+  poolAgeHours: number | null
+  category: 'new-pool' | 'trending'
+}
+
+function mapRawPoolsToRadar(
+  pools: RawPoolResource[],
+  category: 'new-pool' | 'trending',
+  limit: number,
+): RadarPoolItem[] {
+  const out: RadarPoolItem[] = []
+  const seen = new Set<string>()
+  for (const raw of pools) {
+    const baseId = raw.relationships?.base_token?.data?.id
+    if (!baseId || !baseId.startsWith('solana_')) continue
+    const mint = baseId.replace(/^solana_/, '')
+    if (mint === 'So11111111111111111111111111111111111111112' || seen.has(mint)) continue
+    seen.add(mint)
+    const parsed = parsePoolResource(raw)
+    const symbol = (parsed.name || 'TOKEN').split('/')[0].trim()
+    out.push({
+      mint,
+      poolAddress: parsed.address,
+      symbol,
+      pairName: parsed.name,
+      dex: parsed.dex,
+      priceUsd: parsed.priceUsd,
+      liquidityUsd: parsed.reserveUsd,
+      volume24hUsd: parsed.volume24hUsd,
+      priceChange5mPct: parsed.priceChange5mPct,
+      priceChange1hPct: parsed.priceChange1hPct,
+      priceChange24hPct: parsed.priceChange24hPct,
+      buys1h: parsed.buys1h,
+      sells1h: parsed.sells1h,
+      poolAgeHours: parsed.poolAgeHours,
+      category,
+    })
+    if (out.length >= limit) break
+  }
+  return out
+}
+
+export async function fetchSolanaRadarPools(env: Env): Promise<{
+  newPools: RadarPoolItem[]
+  trendingPools: RadarPoolItem[]
+}> {
+  const [newRaw, trendRaw] = await Promise.all([
+    fetchJsonWithCache<{ data?: RawPoolResource[] }>(env, '/networks/solana/new_pools?page=1', 60).catch(
+      () => null,
+    ),
+    fetchJsonWithCache<{ data?: RawPoolResource[] }>(
+      env,
+      '/networks/solana/trending_pools?page=1',
+      60,
+    ).catch(() => null),
+  ])
+
+  return {
+    newPools: mapRawPoolsToRadar(newRaw?.data ?? [], 'new-pool', 8),
+    trendingPools: mapRawPoolsToRadar(trendRaw?.data ?? [], 'trending', 8),
+  }
+}
+
 export async function fetchFreshHighRiskMint(
   env: Env,
 ): Promise<{ mint: string; symbol: string; demoBalance: number } | null> {

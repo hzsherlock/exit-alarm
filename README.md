@@ -7,6 +7,7 @@ Connect your Solana wallet once via Mobile Wallet Adapter (MWA) -> Exit Alarm au
 - **Live Production API (Cloudflare Worker):** https://exit-alarm-api.exit-alarm-eymen.workers.dev
 - **Health Check:** `curl https://exit-alarm-api.exit-alarm-eymen.workers.dev/health`
 - **Live Demo Watchlist Endpoint:** `curl "https://exit-alarm-api.exit-alarm-eymen.workers.dev/portfolio?demo=true"`
+- **Live Solana Threat Radar:** `curl "https://exit-alarm-api.exit-alarm-eymen.workers.dev/radar"`
 
 ---
 
@@ -78,6 +79,8 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
   - `.skr` primary domain display via `@solana-mobile/skr-domain`.
   - Mainnet `SKR` token balance display.
   - Server-side Sign-In-With-Solana (SIWS) + Token-2022 **Seeker Genesis Token (SGT)** verification via `@solana-mobile/skr-genesis-token` unlocking the **Seeker Pro** badge.
+  - **Native Android Home-Screen Widget (`ExitAlarmWidgetProvider`):** 4x2 live shield widget displaying watched portfolio USD value, top threat symbol, 0–100 risk score, and `"Data by CoinGecko API"` attribution directly on Android home screens.
+  - **Live Solana Threat Radar (`/radar`):** Paste any SPL mint for an instant rug scan, or browse live newly created high-risk pools and trending Solana pools powered by CoinGecko Pro.
 
 ---
 
