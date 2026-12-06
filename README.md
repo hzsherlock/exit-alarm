@@ -47,7 +47,7 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
 | `/networks/solana/pools/{pool}/trades` | Live recent DEX buy/sell trade tape on Token Detail |
 | `/networks/solana/new_pools?page=1` | Dynamically discovers a real, brand-new low-liquidity Solana pool for the Judge Demo Watchlist |
 
-**Attribution:** Every screen showing CoinGecko data (`Watchlist`, `Risk Report`, `Alerts`, `Exit to USDC`) and every notification body displays **"Data by CoinGecko API"**.
+**Attribution:** Every screen showing CoinGecko data (`Watchlist`, `Risk Report`, `Threat Radar`, `Alerts`, `Exit to USDC`), every notification body, and the Android home-screen widget display **"[Data by CoinGecko API](https://www.coingecko.com/en/api)"** in accordance with the [CoinGecko Brand Attribution Guide](https://brand.coingecko.com/resources/attribution-guide).
 
 ---
 

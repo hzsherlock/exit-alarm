@@ -126,6 +126,7 @@ async function fetchJsonWithCache<T>(
 ): Promise<T | null> {
   const source = resolveDataSource(env)
   const cacheKey = `cg:${source.mode}:${path}`
+  const staleKey = `stale:${cacheKey}`
 
   if (env.ALARM_KV && cacheTtlSec > 0) {
     try {
@@ -137,31 +138,73 @@ async function fetchJsonWithCache<T>(
   }
 
   const url = `${source.baseUrl}${path}`
-  const res = await fetch(url, {
-    headers: {
-      ...source.headers,
-      'User-Agent': 'ExitAlarm-Worker/1.0',
-    },
-  })
+  let lastStatus = 0
+  let lastError: unknown = null
 
-  if (!res.ok) {
-    if (res.status === 404) return null
-    throw new Error(`CoinGecko/GeckoTerminal HTTP ${res.status} for ${path}`)
-  }
-
-  const json = (await res.json()) as T
-
-  if (env.ALARM_KV && cacheTtlSec > 0) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await env.ALARM_KV.put(cacheKey, JSON.stringify(json), {
-        expirationTtl: Math.max(60, cacheTtlSec),
+      const res = await fetch(url, {
+        headers: {
+          ...source.headers,
+          'User-Agent': 'ExitAlarm-Worker/1.0',
+        },
+        signal: AbortSignal.timeout(8000),
       })
-    } catch {
-      // Non-fatal cache write error
+
+      lastStatus = res.status
+      if (res.ok) {
+        const json = (await res.json()) as T
+        if (env.ALARM_KV && cacheTtlSec > 0) {
+          try {
+            await Promise.all([
+              env.ALARM_KV.put(cacheKey, JSON.stringify(json), {
+                expirationTtl: Math.max(60, cacheTtlSec),
+              }),
+              env.ALARM_KV.put(staleKey, JSON.stringify(json), {
+                expirationTtl: 3600,
+              }),
+            ])
+          } catch {
+            // Non-fatal cache write error
+          }
+        }
+        return json
+      }
+
+      if (res.status === 404) return null
+
+      if ((res.status === 429 || res.status === 503 || res.status === 504) && attempt === 0) {
+        const retryAfterSec = Number(res.headers.get('retry-after') ?? 1)
+        const delayMs = Math.min(1200, Math.max(250, (Number.isFinite(retryAfterSec) ? retryAfterSec : 1) * 1000))
+        await new Promise((r) => setTimeout(r, delayMs))
+        continue
+      }
+
+      lastError = new Error(`CoinGecko/GeckoTerminal HTTP ${res.status} for ${path}`)
+      break
+    } catch (err) {
+      lastError = err
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 300))
+        continue
+      }
     }
   }
 
-  return json
+  // Fallback to stale KV cache if upstream rate-limited (429) or timed out
+  if (env.ALARM_KV && cacheTtlSec > 0) {
+    try {
+      const stale = await env.ALARM_KV.get(staleKey, 'json')
+      if (stale !== null) return stale as T
+    } catch {
+      // Ignore stale read failure
+    }
+  }
+
+  if (lastStatus === 429) {
+    throw new Error(`Upstream rate limited (HTTP 429) for ${path}. Please retry shortly.`)
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? `Upstream request failed for ${path}`))
 }
 
 export async function fetchTokensMultiWithPools(

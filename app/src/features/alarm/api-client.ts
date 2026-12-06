@@ -15,14 +15,28 @@ function getBaseUrl(): string {
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${getBaseUrl()}${path}`
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.headers ?? {}),
-    },
-  })
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 15_000)
+
+  let res: Response
+  try {
+    res = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init?.headers ?? {}),
+      },
+    })
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(`Request timed out after 15s (${url})`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timeoutId)
+  }
 
   const text = await res.text()
   let parsed: unknown = null

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import worker from '../src/index'
 import type { Env } from '../src/types'
 
@@ -100,5 +100,89 @@ describe('Worker HTTP routes', () => {
     expect(payload.nonce).toHaveLength(32)
     expect(payload.chainId).toBe('solana:mainnet')
     expect(payload.domain).toBe('exit-alarm.app')
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('retries upstream HTTP 429 once and succeeds on retry', async () => {
+    const env = makeEnv()
+    let calls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      calls += 1
+      if (calls === 1) {
+        return new Response('rate limited', { status: 429, headers: { 'retry-after': '0' } })
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'solana_DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+              attributes: {
+                address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+                name: 'Bonk',
+                symbol: 'Bonk',
+                decimals: 5,
+                price_usd: '0.000002',
+                total_reserve_in_usd: '250000',
+              },
+              relationships: { top_pools: { data: [] } },
+            },
+          ],
+          included: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    })
+
+    const res = await worker.fetch(
+      new Request('https://exit-alarm.test/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'),
+      env,
+    )
+    expect(res.status).toBe(200)
+    expect(calls).toBeGreaterThanOrEqual(2)
+    const body = (await res.json()) as { symbol: string; attribution: string }
+    expect(body.symbol).toBe('Bonk')
+    expect(body.attribution).toBe('Data by CoinGecko API')
+  })
+
+  it('falls back to stale KV cache when upstream returns repeated 429', async () => {
+    const env = makeEnv()
+    const staleKey =
+      'stale:cg:geckoterminal-keyless:/networks/solana/tokens/multi/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263?include=top_pools'
+    await env.ALARM_KV!.put(
+      staleKey,
+      JSON.stringify({
+        data: [
+          {
+            id: 'solana_DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+            attributes: {
+              address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+              name: 'Bonk',
+              symbol: 'Bonk',
+              decimals: 5,
+              price_usd: '0.0000018',
+              total_reserve_in_usd: '200000',
+            },
+            relationships: { top_pools: { data: [] } },
+          },
+        ],
+        included: [],
+      }),
+    )
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('rate limited', { status: 429, headers: { 'retry-after': '0' } }),
+    )
+
+    const res = await worker.fetch(
+      new Request('https://exit-alarm.test/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'),
+      env,
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { symbol: string; priceUsd: number }
+    expect(body.symbol).toBe('Bonk')
+    expect(body.priceUsd).toBeCloseTo(0.0000018, 8)
   })
 })

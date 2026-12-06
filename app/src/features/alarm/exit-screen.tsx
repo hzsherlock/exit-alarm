@@ -367,7 +367,7 @@ export function ExitFlowScreen() {
         </Card>
       ) : null}
 
-      <CoinGeckoAttribution source="coingecko-pro" />
+      <CoinGeckoAttribution />
     </ScrollView>
   )
 }

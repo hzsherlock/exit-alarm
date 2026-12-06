@@ -203,6 +203,7 @@ export async function fetchJupiterExitQuote(
 
   const quoteRes = await fetch(quoteUrl, {
     headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(8000),
   })
 
   if (!quoteRes.ok) {
@@ -234,6 +235,7 @@ export async function fetchJupiterExitQuote(
     const swapRes = await fetch(`${base}/swap`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
       body: JSON.stringify({
         quoteResponse: quoteJson,
         userPublicKey: params.owner,
