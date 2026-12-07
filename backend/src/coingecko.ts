@@ -119,6 +119,90 @@ function parsePoolResource(raw: RawPoolResource): PoolSummary {
   }
 }
 
+interface MemCacheEntry {
+  data: unknown
+  freshUntil: number
+  staleUntil: number
+}
+
+const ENV_MEMORY_CACHE = new WeakMap<object, Map<string, MemCacheEntry>>()
+const MAX_MEM_CACHE_ENTRIES = 250
+
+function getEnvMemCache(env: Env): Map<string, MemCacheEntry> {
+  const scopeKey = (env.ALARM_KV as unknown as object | undefined) ?? (env as unknown as object)
+  let map = ENV_MEMORY_CACHE.get(scopeKey)
+  if (!map) {
+    map = new Map<string, MemCacheEntry>()
+    ENV_MEMORY_CACHE.set(scopeKey, map)
+  }
+  return map
+}
+
+function setEnvMemCache(env: Env, cacheKey: string, data: unknown, cacheTtlSec: number): void {
+  const map = getEnvMemCache(env)
+  if (map.has(cacheKey)) {
+    map.delete(cacheKey)
+  } else if (map.size >= MAX_MEM_CACHE_ENTRIES) {
+    const oldestKey = map.keys().next().value
+    if (oldestKey !== undefined) map.delete(oldestKey)
+  }
+  const now = Date.now()
+  map.set(cacheKey, {
+    data,
+    freshUntil: now + Math.max(60, cacheTtlSec) * 1000,
+    staleUntil: now + 3_600_000,
+  })
+}
+
+function getDefaultEdgeCache(): Cache | null {
+  try {
+    return (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default ?? null
+  } catch {
+    return null
+  }
+}
+
+function edgeCacheRequest(kind: 'fresh' | 'stale', cacheKey: string): Request {
+  return new Request(`https://cache.exit-alarm.internal/${kind}/${encodeURIComponent(cacheKey)}`, {
+    method: 'GET',
+  })
+}
+
+async function readEdgeCache<T>(kind: 'fresh' | 'stale', cacheKey: string): Promise<T | null> {
+  const edgeCache = getDefaultEdgeCache()
+  if (!edgeCache) return null
+  try {
+    const matched = await edgeCache.match(edgeCacheRequest(kind, cacheKey))
+    if (!matched) return null
+    return (await matched.json()) as T
+  } catch {
+    return null
+  }
+}
+
+async function writeEdgeCache(
+  kind: 'fresh' | 'stale',
+  cacheKey: string,
+  data: unknown,
+  ttlSec: number,
+): Promise<void> {
+  const edgeCache = getDefaultEdgeCache()
+  if (!edgeCache) return
+  try {
+    await edgeCache.put(
+      edgeCacheRequest(kind, cacheKey),
+      new Response(JSON.stringify(data), {
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': `public, max-age=${Math.max(60, ttlSec)}`,
+        },
+      }),
+    )
+  } catch {
+    // Non-fatal Edge Cache write error
+  }
+}
+
 async function fetchJsonWithCache<T>(
   env: Env,
   path: string,
@@ -128,12 +212,16 @@ async function fetchJsonWithCache<T>(
   const cacheKey = `cg:${source.mode}:${path}`
   const staleKey = `stale:${cacheKey}`
 
-  if (env.ALARM_KV && cacheTtlSec > 0) {
-    try {
-      const cached = await env.ALARM_KV.get(cacheKey, 'json')
-      if (cached !== null) return cached as T
-    } catch {
-      // Cache read failure should never block live fetch
+  if (cacheTtlSec > 0) {
+    const memEntry = getEnvMemCache(env).get(cacheKey)
+    if (memEntry && Date.now() < memEntry.freshUntil) {
+      return memEntry.data as T
+    }
+
+    const edgeHit = await readEdgeCache<T>('fresh', cacheKey)
+    if (edgeHit !== null) {
+      setEnvMemCache(env, cacheKey, edgeHit, cacheTtlSec)
+      return edgeHit
     }
   }
 
@@ -154,19 +242,12 @@ async function fetchJsonWithCache<T>(
       lastStatus = res.status
       if (res.ok) {
         const json = (await res.json()) as T
-        if (env.ALARM_KV && cacheTtlSec > 0) {
-          try {
-            await Promise.all([
-              env.ALARM_KV.put(cacheKey, JSON.stringify(json), {
-                expirationTtl: Math.max(60, cacheTtlSec),
-              }),
-              env.ALARM_KV.put(staleKey, JSON.stringify(json), {
-                expirationTtl: 3600,
-              }),
-            ])
-          } catch {
-            // Non-fatal cache write error
-          }
+        if (cacheTtlSec > 0) {
+          setEnvMemCache(env, cacheKey, json, cacheTtlSec)
+          await Promise.all([
+            writeEdgeCache('fresh', cacheKey, json, cacheTtlSec),
+            writeEdgeCache('stale', cacheKey, json, 3600),
+          ])
         }
         return json
       }
@@ -191,13 +272,23 @@ async function fetchJsonWithCache<T>(
     }
   }
 
-  // Fallback to stale KV cache if upstream rate-limited (429) or timed out
-  if (env.ALARM_KV && cacheTtlSec > 0) {
-    try {
-      const stale = await env.ALARM_KV.get(staleKey, 'json')
-      if (stale !== null) return stale as T
-    } catch {
-      // Ignore stale read failure
+  // Fallback to stale memory, Edge Cache, or read-only KV cache if upstream rate-limited (429) or timed out
+  if (cacheTtlSec > 0) {
+    const memStale = getEnvMemCache(env).get(cacheKey)
+    if (memStale && Date.now() < memStale.staleUntil) {
+      return memStale.data as T
+    }
+
+    const edgeStale = await readEdgeCache<T>('stale', cacheKey)
+    if (edgeStale !== null) return edgeStale
+
+    if (env.ALARM_KV) {
+      try {
+        const stale = await env.ALARM_KV.get(staleKey, 'json')
+        if (stale !== null) return stale as T
+      } catch {
+        // Ignore stale KV read failure
+      }
     }
   }
 

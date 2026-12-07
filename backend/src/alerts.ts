@@ -11,6 +11,16 @@ import {
 const REGISTRY_INDEX_KEY = 'watchers:index'
 const MEM_ALERTS = new Map<string, AlertEvent[]>()
 const MEM_DEVICES = new Map<string, DeviceRegistration>()
+const MEM_SNAPSHOTS = new Map<string, Record<string, TokenSnapshot>>()
+
+async function safeKvGetJson<T>(env: Env, key: string): Promise<T | null> {
+  if (!env.ALARM_KV) return null
+  try {
+    return (await env.ALARM_KV.get(key, 'json')) as T | null
+  } catch {
+    return null
+  }
+}
 
 async function safeKvPut(env: Env, key: string, value: string): Promise<boolean> {
   if (!env.ALARM_KV) return false
@@ -39,8 +49,7 @@ export async function saveDeviceRegistration(
 
   await safeKvPut(env, `device:${reg.owner}`, JSON.stringify(reg))
 
-  const indexRaw =
-    ((await env.ALARM_KV.get(REGISTRY_INDEX_KEY, 'json').catch(() => null)) as string[] | null) ?? []
+  const indexRaw = (await safeKvGetJson<string[]>(env, REGISTRY_INDEX_KEY)) ?? []
   if (!indexRaw.includes(reg.owner)) {
     indexRaw.push(reg.owner)
     await safeKvPut(env, REGISTRY_INDEX_KEY, JSON.stringify(indexRaw))
@@ -53,17 +62,13 @@ export async function getDeviceRegistration(
   env: Env,
   owner: string,
 ): Promise<DeviceRegistration | null> {
-  if (env.ALARM_KV) {
-    const kv = (await env.ALARM_KV.get(`device:${owner}`, 'json').catch(() => null)) as DeviceRegistration | null
-    if (kv) return kv
-  }
+  const kv = await safeKvGetJson<DeviceRegistration>(env, `device:${owner}`)
+  if (kv) return kv
   return MEM_DEVICES.get(owner) ?? null
 }
 
 export async function getAlertHistory(env: Env, owner: string): Promise<AlertEvent[]> {
-  const kvList = env.ALARM_KV
-    ? (((await env.ALARM_KV.get(`alerts:${owner}`, 'json').catch(() => null)) as AlertEvent[] | null) ?? [])
-    : []
+  const kvList = (await safeKvGetJson<AlertEvent[]>(env, `alerts:${owner}`)) ?? []
   const memList = MEM_ALERTS.get(owner) ?? []
   const seen = new Set<string>()
   return [...memList, ...kvList]
@@ -113,90 +118,124 @@ export async function sendExpoPushNotification(
   return { sent: res.ok, status: res.status }
 }
 
+function hasMaterialSnapshotChange(
+  prev: TokenSnapshot | undefined,
+  curr: TokenSnapshot,
+): boolean {
+  if (!prev) return true
+  const capturedMs = Date.parse(prev.capturedAt)
+  if (!Number.isFinite(capturedMs) || Date.now() - capturedMs >= 30 * 60_000) {
+    return true
+  }
+  if (Math.abs(curr.riskScore - prev.riskScore) >= 10) {
+    return true
+  }
+  if (prev.liquidityUsd > 0 && Math.abs(curr.liquidityUsd - prev.liquidityUsd) / prev.liquidityUsd >= 0.1) {
+    return true
+  }
+  if (prev.priceUsd > 0 && Math.abs(curr.priceUsd - prev.priceUsd) / prev.priceUsd >= 0.1) {
+    return true
+  }
+  return false
+}
+
 export async function runScheduledMonitor(env: Env): Promise<{
   checkedOwners: number
   checkedMints: number
   triggeredAlerts: number
 }> {
-  if (!env.ALARM_KV) {
-    return { checkedOwners: 0, checkedMints: 0, triggeredAlerts: 0 }
-  }
-
-  const owners = ((await env.ALARM_KV.get(REGISTRY_INDEX_KEY, 'json')) as string[] | null) ?? []
+  const kvOwners = (await safeKvGetJson<string[]>(env, REGISTRY_INDEX_KEY)) ?? []
+  const owners = Array.from(new Set([...kvOwners, ...MEM_DEVICES.keys()]))
   let checkedMints = 0
   let triggeredAlerts = 0
 
   for (const owner of owners) {
-    const reg = await getDeviceRegistration(env, owner)
-    if (!reg || !reg.rules.enabled) continue
+    try {
+      const reg = await getDeviceRegistration(env, owner)
+      if (!reg || !reg.rules.enabled) continue
 
-    const mints = (reg.rules.watchedMints ?? []).filter(Boolean)
-    if (mints.length === 0) continue
+      const mints = (reg.rules.watchedMints ?? []).filter(Boolean)
+      if (mints.length === 0) continue
 
-    const marketMap = await fetchTokensMultiWithPools(env, mints)
-    const prevSnapshots =
-      ((await env.ALARM_KV.get(`snapshots:${owner}`, 'json')) as Record<string, TokenSnapshot> | null) ??
-      {}
-    const nextSnapshots: Record<string, TokenSnapshot> = { ...prevSnapshots }
+      const marketMap = await fetchTokensMultiWithPools(env, mints)
+      const prevSnapshots =
+        (await safeKvGetJson<Record<string, TokenSnapshot>>(env, `snapshots:${owner}`)) ??
+        MEM_SNAPSHOTS.get(owner) ??
+        {}
+      const nextSnapshots: Record<string, TokenSnapshot> = { ...prevSnapshots }
+      let ownerTriggered = 0
+      let shouldPersistSnapshots = false
 
-    for (const mint of mints) {
-      const token = marketMap.get(mint)
-      if (!token) continue
-      checkedMints += 1
+      for (const mint of mints) {
+        const token = marketMap.get(mint)
+        if (!token) continue
+        checkedMints += 1
 
-      const topPool = token.topPools[0] ?? null
-      const info = await fetchTokenInfo(env, mint).catch(() => null)
-      const sellBuyRatio1h =
-        topPool && topPool.buys1h > 0
-          ? topPool.sells1h / topPool.buys1h
-          : topPool && topPool.sells1h > 0
-            ? topPool.sells1h
-            : null
+        const topPool = token.topPools[0] ?? null
+        const info = await fetchTokenInfo(env, mint).catch(() => null)
+        const sellBuyRatio1h =
+          topPool && topPool.buys1h > 0
+            ? topPool.sells1h / topPool.buys1h
+            : topPool && topPool.sells1h > 0
+              ? topPool.sells1h
+              : null
 
-      const risk = computeRiskAssessment({
-        mintAuthorityActive: info ? info.mintAuthority === 'yes' : null,
-        freezeAuthorityActive: info ? info.freezeAuthority === 'yes' : null,
-        top10HolderPct: info?.top10Pct ?? null,
-        liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
-        poolAgeHours: topPool?.poolAgeHours ?? null,
-        sellBuyRatio1h,
-        priceChange1hPct: topPool?.priceChange1hPct ?? null,
-        gtScore: info?.gtScore ?? null,
-        gtVerified: info ? info.gtVerified : null,
-        isHoneypot: info?.isHoneypot ?? null,
-        developerHoldingPct: info?.developerHoldingPct ?? null,
-      })
+        const risk = computeRiskAssessment({
+          mintAuthorityActive: info ? info.mintAuthority === 'yes' : null,
+          freezeAuthorityActive: info ? info.freezeAuthority === 'yes' : null,
+          top10HolderPct: info?.top10Pct ?? null,
+          liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
+          poolAgeHours: topPool?.poolAgeHours ?? null,
+          sellBuyRatio1h,
+          priceChange1hPct: topPool?.priceChange1hPct ?? null,
+          gtScore: info?.gtScore ?? null,
+          gtVerified: info ? info.gtVerified : null,
+          isHoneypot: info?.isHoneypot ?? null,
+          developerHoldingPct: info?.developerHoldingPct ?? null,
+        })
 
-      const currentSnapshot: TokenSnapshot = {
-        mint,
-        symbol: token.symbol,
-        priceUsd: token.priceUsd,
-        liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
-        top10HolderPct: info?.top10Pct ?? null,
-        riskScore: risk.score,
-        capturedAt: new Date().toISOString(),
-      }
+        const currentSnapshot: TokenSnapshot = {
+          mint,
+          symbol: token.symbol,
+          priceUsd: token.priceUsd,
+          liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
+          top10HolderPct: info?.top10Pct ?? null,
+          riskScore: risk.score,
+          capturedAt: new Date().toISOString(),
+        }
 
-      const alertEvent = evaluateAlertTriggers({
-        owner,
-        previous: prevSnapshots[mint] ?? null,
-        current: currentSnapshot,
-        priceChange1hPct: topPool?.priceChange1hPct ?? null,
-        rules: reg.rules,
-      })
+        const prevSnap = prevSnapshots[mint]
+        const alertEvent = evaluateAlertTriggers({
+          owner,
+          previous: prevSnap ?? null,
+          current: currentSnapshot,
+          priceChange1hPct: topPool?.priceChange1hPct ?? null,
+          rules: reg.rules,
+        })
 
-      nextSnapshots[mint] = currentSnapshot
+        if (hasMaterialSnapshotChange(prevSnap, currentSnapshot)) {
+          shouldPersistSnapshots = true
+        }
+        nextSnapshots[mint] = currentSnapshot
 
-      if (alertEvent) {
-        triggeredAlerts += 1
-        await appendAlertEvent(env, owner, alertEvent)
-        if (reg.expoPushToken) {
-          await sendExpoPushNotification(reg.expoPushToken, alertEvent).catch(() => undefined)
+        if (alertEvent) {
+          ownerTriggered += 1
+          triggeredAlerts += 1
+          shouldPersistSnapshots = true
+          await appendAlertEvent(env, owner, alertEvent)
+          if (reg.expoPushToken) {
+            await sendExpoPushNotification(reg.expoPushToken, alertEvent).catch(() => undefined)
+          }
         }
       }
-    }
 
-    await env.ALARM_KV.put(`snapshots:${owner}`, JSON.stringify(nextSnapshots))
+      MEM_SNAPSHOTS.set(owner, nextSnapshots)
+      if (shouldPersistSnapshots || ownerTriggered > 0) {
+        await safeKvPut(env, `snapshots:${owner}`, JSON.stringify(nextSnapshots))
+      }
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'cron_owner_error', owner, error: String(err) }))
+    }
   }
 
   return { checkedOwners: owners.length, checkedMints, triggeredAlerts }

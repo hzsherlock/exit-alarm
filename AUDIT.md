@@ -1,9 +1,9 @@
 # Exit Alarm — Technical Hackathon Audit Report
 
-**Audit Date:** 2026-12-06  
+**Audit Date:** 2026-12-07  
 **Auditor Role:** Solana Mobile "Long Tail: Seeker Mobile Apps (CoinGecko API)" Technical Reviewer  
-**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**46.23 MB**, `arm64-v8a`, `v0.1.0`)  
-**SHA-256:** `597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`  
+**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**46.31 MB**, `arm64-v8a`, `v0.2.0`)  
+**SHA-256:** `4BB9922A38AE50EFC22F6D21558307BE7E267E5D8E1A7805332A1D58F078A252`  
 **Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev
 
 ---
@@ -12,29 +12,29 @@
 
 | # | Audit Pillar | Status | Critical Findings |
 | :-: | :--- | :---: | :--- |
-| **1** | **APK & Git Secret-Leak Scan (Disqualification Rule)** | **PASS** | **0 leaks** across all **1,270/1,270** in-memory APK ZIP entries (incl. 6.13 MB Hermes bundle & DEX) and **0 real keys** in `git log -p --all`. |
-| **2** | **Live Cloudflare Worker Stress & Real Token Test** | **PASS (Hardened)** | Live CoinGecko Pro verified on WSOL, BONK, WIF, and live pump.fun low-liquidity memecoin (`wApe`, `$579` liq). **10/10** burst HTTP 200. Caught & fixed missing 8s upstream timeout + 429 retry/stale-KV fallback. |
+| **1** | **APK & Git Secret-Leak Scan (Disqualification Rule)** | **PASS** | **0 leaks** across all **1,277/1,277** in-memory APK ZIP entries (incl. Hermes bundle & DEX) and **0 real keys** in `git log -p --all`. |
+| **2** | **Live Cloudflare Worker Stress & Real Token Test** | **PASS (Hardened)** | Live CoinGecko Pro verified on WSOL, BONK, WIF, and live pump.fun low-liquidity memecoin (`wApe`, `$579` liq). **10/10** burst HTTP 200. Moved CoinGecko cache to Edge Cache API + memory (`0` `KV.put` on normal API traffic) & armored all KV calls (`safeKv*` + in-memory fallback). |
 | **3** | **CoinGecko Attribution, Widget & README Compliance** | **PASS (Fixed)** | `"Data by CoinGecko API"` present on all 5 screens, notifications, and Android home-screen widget. Caught & fixed hardcoded `source="coingecko-pro"` on Exit screen; added brand link to `README.md`. |
-| **4** | **Physical Android Hardware E2E Check (Xiaomi 13 Ultra)** | **PASS** | Installed `v0.1.0` APK on USB-connected Xiaomi 13 Ultra (`fbaba40c`): **922 ms** cold start, **0 crashes** in `adb logcat *:E`, live MWA Fake Wallet connect & Ed25519 `Dry-Run Exit` signature verified, real Android heads-up notification verified, and all 5 UI/calibration review items resolved. |
-| **5** | **Demo Script & GitHub Release v0.1.0 Readiness** | **PASS** | Second-by-second `DEMO_SCRIPT.md` (`0:00–2:35`, strictly `< 3:00`) and ready-to-paste `RELEASE_NOTES_v0.1.0.md` completed with verified APK SHA-256. |
+| **4** | **Physical Android Hardware E2E Check (Xiaomi 13 Ultra)** | **PASS** | Installed `v0.2.0` APK on USB-connected Xiaomi 13 Ultra (`fbaba40c`): **922 ms** cold start, **0 crashes** in `adb logcat *:E`, native `WorkManager` background shield + live MWA Fake Wallet connect & Ed25519 `Dry-Run Exit` signature verified, real Android heads-up notification verified, and all UI/calibration review items resolved. |
+| **5** | **Demo Script & GitHub Release v0.2.0 Readiness** | **PASS** | Second-by-second `DEMO_SCRIPT.md` (`0:00–2:35`, strictly `< 3:00`), live YouTube demo (`https://youtu.be/NZhYBDKf6tI`), and GitHub Release `v0.2.0` (`RELEASE_NOTES_v0.2.0.md`) completed with verified APK SHA-256. |
 
 ---
 
 ## 1. Forensic APK & Git History Leak Scan (Disqualification Gate)
 
 ### 1A. In-Memory 100% APK ZIP Entry Scan
-Instead of relying on Windows NTFS extraction (where AAPT2 obfuscated filenames like `res/2f.xml` and `res/2F.xml` collide), every entry of `app-release.apk` was streamed in memory using `.NET ZipArchive` (`1,270` total entries, including `assets/index.android.bundle`, `classes*.dex`, `AndroidManifest.xml`, and native `.so` files):
+Instead of relying on Windows NTFS extraction (where AAPT2 obfuscated filenames like `res/2f.xml` and `res/2F.xml` collide), every entry of `app-release.apk` was streamed in memory using `.NET ZipArchive` (`1,277` total entries, including `assets/index.android.bundle`, `classes*.dex`, `AndroidManifest.xml`, and native `.so` files):
 
 | Scan Pattern | Matching APK Entries | Verdict |
 | :--- | :---: | :---: |
-| Exact live `COINGECKO_API_KEY` from `backend/.dev.vars` | **0 / 1,270** | PASS |
-| `x-cg-pro-api-key` | **0 / 1,270** | PASS |
-| `x-cg-demo-api-key` | **0 / 1,270** | PASS |
-| `COINGECKO_API_KEY` | **0 / 1,270** | PASS |
-| `CLOUDFLARE_API_TOKEN` | **0 / 1,270** | PASS |
-| `pro-api.coingecko.com` | **0 / 1,270** | PASS |
-| `dev.vars` | **0 / 1,270** | PASS |
-| `127.0.0.1:8787` (stale local dev URL) | **0 / 1,270** | PASS |
+| Exact live `COINGECKO_API_KEY` from `backend/.dev.vars` | **0 / 1,277** | PASS |
+| `x-cg-pro-api-key` | **0 / 1,277** | PASS |
+| `x-cg-demo-api-key` | **0 / 1,277** | PASS |
+| `COINGECKO_API_KEY` | **0 / 1,277** | PASS |
+| `CLOUDFLARE_API_TOKEN` | **0 / 1,277** | PASS |
+| `pro-api.coingecko.com` | **0 / 1,277** | PASS |
+| `dev.vars` | **0 / 1,277** | PASS |
+| `127.0.0.1:8787` (stale local dev URL) | **0 / 1,277** | PASS |
 | `exit-alarm-api.exit-alarm-eymen.workers.dev` (expected prod URL) | **Present in `index.android.bundle`** | PASS |
 | `Data by CoinGecko API` (expected attribution) | **Present in `index.android.bundle`** | PASS |
 
@@ -102,22 +102,23 @@ Tested directly against live production edge (`https://exit-alarm-api.exit-alarm
 ## 4. Physical Device E2E Verification (Xiaomi 13 Ultra) & Static APK Integrity
 
 - **Physical Device Tested:** Xiaomi 13 Ultra (`adb` serial `fbaba40c`, `arm64-v8a`, Turkish system locale `tr-TR` — ideal stress test for locale-safe uppercase rendering).
-- **On-Device E2E Results (`v0.1.0` Release APK):**
+- **On-Device E2E Results (`v0.2.0` Release APK):**
   - Cold start launch time (`MainActivity` `Displayed`): **922 ms**
   - Runtime stability (`adb logcat -d *:E` across full multi-screen MWA session): **0 `FATAL`**, **0 `AndroidRuntime`**, **0 `ReactNativeJS`** errors
   - **Calibrated Risk Engine Verified Live:** Fresh 1-minute launchpad pools score **70–90/100 (`CRITICAL`)** while verified deep-liquidity tokens (`JUP`, `BONK`, `POPCAT`, `$WIF`) score **0–8/100 (`LOW`)**
   - **Clean Price & Locale Formatting:** Micro-prices render as `$0.00000189` / `$0.0₆199` (zero `e-6` scientific notation), and all uppercase headers render pure ASCII `I` even under `tr-TR` system locale (zero dotted `İ` bugs)
   - **MWA & Notification E2E:** Connected `fakewallet account 0`, triggered real Android heads-up notification (`RUG ALARM: MIND (90/100)`), tapped through to **Exit to USDC**, and signed a cryptographic Ed25519 exit authorization via Fake Wallet (`Dry-Run Exit Signed via MWA!`)
-  - **Zero Template Leftovers:** `Tools` displays **Seeker Pro (SGT + .skr)** and **MWA Diagnostics**; `Settings` displays **Exit Alarm v0.1.0**; all screens uniformly display **`Data by CoinGecko API` | `Onchain Live`**
+  - **Zero Template Leftovers:** `Tools` displays **Seeker Pro (SGT + .skr)** and **MWA Diagnostics**; `Settings` displays **Exit Alarm v0.2.0**; all screens uniformly display **`Data by CoinGecko API` | `Onchain Live`**
 - **Static APK Verification (`aapt2` + DEX + `.so` audit on rebuilt `app-release.apk`):**
-  - Package: `com.exitalarm.app`, Version: `0.1.0`, Label: `Exit Alarm`, ABI: `arm64-v8a`
+  - Package: `com.exitalarm.app`, Version: `0.2.0` (`versionCode=2`), Label: `Exit Alarm`, ABI: `arm64-v8a`
   - Deep links registered: `exit-alarm://`, `exp+exit-alarm://`
   - Widget receiver registered in `AndroidManifest.xml`: `com.exitalarm.app.ExitAlarmWidgetProvider`
-  - R8 DEX verification: `ExitAlarmWidgetProvider`, `ExitAlarmWidgetModule`, `"ExitAlarmWidget"`, and `@ReactMethod updateWidget` **all preserved in compiled `classes*.dex`**
+  - R8 DEX verification: `ExitAlarmBackgroundWorker`, `ExitAlarmWidgetProvider`, `ExitAlarmWidgetModule`, `"ExitAlarmWidget"`, and `@ReactMethod updateWidget` **all preserved in compiled `classes*.dex`**
   - Critical native libraries bundled in `lib/arm64-v8a/`: `libQuickCrypto.so`, `libNitroMmkv.so`, `libNitroModules.so`, `libreanimated.so`, `libgesturehandler.so`, `libhermesvm.so`, `libreact_codegen_rnsvg.so`
 
 ---
 
-## 5. Final Submission Steps (User Action Only)
-1. Record the `<= 2m 40s` screen demo on Xiaomi 13 Ultra following [DEMO_SCRIPT.md](./DEMO_SCRIPT.md).
-2. Push repository to a public GitHub URL, create Release `v0.1.0` using [RELEASE_NOTES_v0.1.0.md](./RELEASE_NOTES_v0.1.0.md), attach `app/android/app/build/outputs/apk/release/app-release.apk` (`SHA-256: 597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`), and submit on Superteam Earn.
+## 5. Submission Status (Live)
+1. Live 2m 08s Xiaomi 13 Ultra demo video published: https://youtu.be/NZhYBDKf6tI.
+2. Public GitHub Release `v0.2.0` published using [RELEASE_NOTES_v0.2.0.md](./RELEASE_NOTES_v0.2.0.md) with `app-release.apk` (`SHA-256: 4BB9922A38AE50EFC22F6D21558307BE7E267E5D8E1A7805332A1D58F078A252`).
+3. Cloudflare Worker hardened with Edge Cache API (`0` CoinGecko `KV.put` writes) + 100% `safeKv*` in-memory fallback (`*/5 * * * *` cron).

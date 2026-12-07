@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { runScheduledMonitor } from '../src/alerts'
 import worker from '../src/index'
 import type { Env } from '../src/types'
 
@@ -219,5 +220,115 @@ describe('Worker HTTP routes', () => {
     expect(pollRes.status).toBe(200)
     const polled = (await pollRes.json()) as { alerts: Array<{ id: string }> }
     expect(polled.alerts[0]?.id).toBe(triggered.alert.id)
+  })
+
+  it('performs 0 ALARM_KV.put calls on GET /token/:mint upstream 200 OK', async () => {
+    const env = makeEnv()
+    const putSpy = vi.spyOn(env.ALARM_KV!, 'put')
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'solana_DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+              attributes: {
+                address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+                name: 'Bonk',
+                symbol: 'Bonk',
+                decimals: 5,
+                price_usd: '0.0000019',
+                total_reserve_in_usd: '250000',
+              },
+              relationships: { top_pools: { data: [] } },
+            },
+          ],
+          included: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const res = await worker.fetch(
+      new Request('https://exit-alarm.test/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'),
+      env,
+    )
+    expect(res.status).toBe(200)
+    expect(putSpy).not.toHaveBeenCalled()
+  })
+
+  it('survives KV put 429 quota exhaustion across /seeker/nonce, /register, /alerts/trigger-test, /alerts, and cron monitor', async () => {
+    const env = makeEnv()
+    const owner = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    vi.spyOn(env.ALARM_KV!, 'put').mockRejectedValue(
+      new Error('KV PUT failed: 429 Too Many Requests'),
+    )
+
+    const nonceRes = await worker.fetch(
+      new Request('https://exit-alarm.test/seeker/nonce', { method: 'POST' }),
+      env,
+    )
+    expect(nonceRes.status).toBe(200)
+    const nonceJson = (await nonceRes.json()) as { nonce: string }
+    expect(nonceJson.nonce).toHaveLength(32)
+
+    const regRes = await worker.fetch(
+      new Request('https://exit-alarm.test/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          owner,
+          rules: { enabled: true, maxRiskScore: 55, watchedMints: [owner] },
+        }),
+      }),
+      env,
+    )
+    expect(regRes.status).toBe(200)
+
+    const trigRes = await worker.fetch(
+      new Request('https://exit-alarm.test/alerts/trigger-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner, symbol: 'BONK', riskScore: 90 }),
+      }),
+      env,
+    )
+    expect(trigRes.status).toBe(200)
+
+    const alertsRes = await worker.fetch(
+      new Request(`https://exit-alarm.test/alerts?owner=${owner}`),
+      env,
+    )
+    expect(alertsRes.status).toBe(200)
+    const alertsJson = (await alertsRes.json()) as { alerts: Array<{ symbol: string }> }
+    expect(alertsJson.alerts.length).toBeGreaterThanOrEqual(1)
+    expect(alertsJson.alerts[0]?.symbol).toBe('BONK')
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: `solana_${owner}`,
+              attributes: {
+                address: owner,
+                name: 'Bonk',
+                symbol: 'Bonk',
+                decimals: 5,
+                price_usd: '0.0000019',
+                total_reserve_in_usd: '250000',
+              },
+              relationships: { top_pools: { data: [] } },
+            },
+          ],
+          included: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const cronStats = await runScheduledMonitor(env)
+    expect(cronStats.checkedOwners).toBeGreaterThanOrEqual(1)
+    expect(cronStats.checkedMints).toBeGreaterThanOrEqual(1)
   })
 })

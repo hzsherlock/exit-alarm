@@ -529,7 +529,7 @@ app.post('/alerts/trigger-test', async (c) => {
   const priceUsd = Number.isFinite(Number(body?.priceUsd)) ? Number(body?.priceUsd) : 0
   const reason =
     (body?.reason ?? '').trim() ||
-    'Liquidity dropped 48% & heavy sell pressure detected by 1-min Worker monitor'
+    'Liquidity dropped 48% & heavy sell pressure detected by 5-min Worker cron monitor'
 
   const event = {
     id: `srv-${Date.now()}-${mint.slice(0, 6)}`,
@@ -608,8 +608,15 @@ app.post('/quote', async (c) => {
 
 // Bonus M6: Seeker Genesis Token SIWS + .skr domain profile
 app.post('/seeker/nonce', async (c) => {
-  const payload = await issueSiwsNonce(c.env)
-  return c.json(payload)
+  try {
+    const payload = await issueSiwsNonce(c.env)
+    return c.json(payload)
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : 'Failed to issue SIWS nonce.' },
+      503,
+    )
+  }
 })
 
 app.post('/seeker/verify', async (c) => {

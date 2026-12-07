@@ -2,7 +2,7 @@
 
 **Long Tail Hackathon — Seeker Mobile Track (CoinGecko API)**
 
-Connect your Solana wallet once via Mobile Wallet Adapter (MWA) -> Exit Alarm auto-watches every SPL & Token-2022 token you hold -> computes an explainable **0–100 rug-pull risk score** from live CoinGecko onchain telemetry -> runs a 1-minute Cloudflare Worker cron to detect liquidity pulls, whale dumps, and price crashes -> triggers a high-priority notification -> tap -> one-tap exit to USDC via Jupiter signed with MWA.
+Connect your Solana wallet once via Mobile Wallet Adapter (MWA) -> Exit Alarm auto-watches every SPL & Token-2022 token you hold -> computes an explainable **0–100 rug-pull risk score** from live CoinGecko onchain telemetry -> runs a 5-minute Cloudflare Worker cron to detect liquidity pulls, whale dumps, and price crashes -> triggers a high-priority notification -> tap -> one-tap exit to USDC via Jupiter signed with MWA.
 
 - **Demo Video (2m 08s, Live on Xiaomi 13 Ultra):** https://youtu.be/NZhYBDKf6tI
 - **Download Standalone Release APK (`v0.2.0`):** https://github.com/hzsherlock/exit-alarm/releases/tag/v0.2.0
@@ -26,7 +26,7 @@ exit-alarm/
 │                notifications (tap -> opens Exit screen), Worker /register sync
 │              • Exit Flow: Jupiter Swap v1 -> USDC via MWA signAndSendTransaction + clearly
 │                labeled "Dry-Run Exit (MWA Sign)" mode for Devnet / Fake Wallet / 0 balance
-└── backend/   Cloudflare Worker (TypeScript + Hono + KV + 1-min Cron Trigger)
+└── backend/   Cloudflare Worker (TypeScript + Hono + KV + 5-min Cron Trigger)
                • CoinGecko Pro Onchain proxy (with automatic keyless GeckoTerminal fallback)
                • 0–100 risk engine + snapshot-diff alert detector + Expo push sender
                • Jupiter Swap v1 quote & unsigned tx assembler (/quote)
@@ -68,7 +68,7 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
 | 1h price drawdown `< -15%` / `< -30%` | `+10` / `+20` | Sharp 60-minute selloff or active liquidity drain |
 | Unverified contract & low trust score | `+10` | Unverified metadata on CoinGecko with `gt_score < 50` |
 
-**Cron Alert Triggers (every 1 minute):** Liquidity drop `> 40%` vs last snapshot, 1h price drop `> 25%`, top-10 holder dump `> 5%`, or risk score crossing user sensitivity threshold.
+**Cron Alert Triggers (every 5 minutes):** Liquidity drop `> 40%` vs last snapshot, 1h price drop `> 25%`, top-10 holder dump `> 5%`, or risk score crossing user sensitivity threshold.
 
 ---
 

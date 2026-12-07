@@ -16,16 +16,74 @@ export interface SiwsNoncePayload {
   version: '1'
 }
 
+const MAX_MEM_ENTRIES = 250
+const MEM_SIWS_NONCES = new Map<string, { payload: SiwsNoncePayload; expiresAt: number }>()
+const MEM_SEEKER_VERIFIED = new Map<string, { sgtMints: string[]; verifiedAt: string }>()
+const MEM_SKR_REVERSE = new Map<string, { domain: string | null; expiresAt: number }>()
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V): void {
+  if (map.has(key)) {
+    map.delete(key)
+  } else if (map.size >= MAX_MEM_ENTRIES) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  map.set(key, value)
+}
+
+async function safeKvGetText(env: Env, key: string): Promise<string | null> {
+  if (!env.ALARM_KV) return null
+  try {
+    return await env.ALARM_KV.get(key)
+  } catch {
+    return null
+  }
+}
+
+async function safeKvGetJson<T>(env: Env, key: string): Promise<T | null> {
+  if (!env.ALARM_KV) return null
+  try {
+    return (await env.ALARM_KV.get(key, 'json')) as T | null
+  } catch {
+    return null
+  }
+}
+
+async function safeKvPut(
+  env: Env,
+  key: string,
+  value: string,
+  expirationTtl?: number,
+): Promise<boolean> {
+  if (!env.ALARM_KV) return false
+  try {
+    await env.ALARM_KV.put(key, value, expirationTtl ? { expirationTtl } : undefined)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function safeKvDelete(env: Env, key: string): Promise<void> {
+  if (!env.ALARM_KV) return
+  try {
+    await env.ALARM_KV.delete(key)
+  } catch {
+    // Non-fatal KV delete error
+  }
+}
+
 export async function issueSiwsNonce(env: Env): Promise<SiwsNoncePayload> {
   const bytes = new Uint8Array(16)
   crypto.getRandomValues(bytes)
   const nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
   const issuedAt = new Date()
+  const expiresAtMs = issuedAt.getTime() + 300_000
 
   const payload: SiwsNoncePayload = {
     chainId: 'solana:mainnet',
     domain: env.SIWS_DOMAIN || 'exit-alarm.app',
-    expirationTime: new Date(issuedAt.getTime() + 300_000).toISOString(),
+    expirationTime: new Date(expiresAtMs).toISOString(),
     issuedAt: issuedAt.toISOString(),
     nonce,
     statement: 'Sign in to Exit Alarm to verify Seeker Genesis Token ownership.',
@@ -33,9 +91,8 @@ export async function issueSiwsNonce(env: Env): Promise<SiwsNoncePayload> {
     version: '1',
   }
 
-  if (env.ALARM_KV) {
-    await env.ALARM_KV.put(`siws:${nonce}`, JSON.stringify(payload), { expirationTtl: 300 })
-  }
+  setBoundedMap(MEM_SIWS_NONCES, nonce, { payload, expiresAt: expiresAtMs })
+  await safeKvPut(env, `siws:${nonce}`, JSON.stringify(payload), 300)
   return payload
 }
 
@@ -64,12 +121,18 @@ export async function verifySeekerOwnership(
     throw new Error('Malformed signedMessage.')
   }
 
-  let issued: SiwsNoncePayload | null = null
-  if (env.ALARM_KV) {
-    const raw = await env.ALARM_KV.get(`siws:${body.nonce}`, 'json')
-    if (raw) {
-      issued = raw as SiwsNoncePayload
-      await env.ALARM_KV.delete(`siws:${body.nonce}`)
+  let issued: SiwsNoncePayload | null = await safeKvGetJson<SiwsNoncePayload>(
+    env,
+    `siws:${body.nonce}`,
+  )
+  if (issued) {
+    await safeKvDelete(env, `siws:${body.nonce}`)
+    MEM_SIWS_NONCES.delete(body.nonce)
+  } else {
+    const memEntry = MEM_SIWS_NONCES.get(body.nonce)
+    MEM_SIWS_NONCES.delete(body.nonce)
+    if (memEntry && Date.now() < memEntry.expiresAt) {
+      issued = memEntry.payload
     }
   }
 
@@ -105,11 +168,14 @@ export async function verifySeekerOwnership(
   const tokens = await getSeekerGenesisTokens(rpc, address(body.address))
   const sgtMints = tokens.map((t) => String(t.mint))
 
-  if (env.ALARM_KV && sgtMints.length > 0) {
-    await env.ALARM_KV.put(
+  if (sgtMints.length > 0) {
+    const verifiedRecord = { sgtMints, verifiedAt: new Date().toISOString() }
+    setBoundedMap(MEM_SEEKER_VERIFIED, body.address, verifiedRecord)
+    await safeKvPut(
+      env,
       `seeker:verified:${body.address}`,
-      JSON.stringify({ sgtMints, verifiedAt: new Date().toISOString() }),
-      { expirationTtl: 86_400 * 7 },
+      JSON.stringify(verifiedRecord),
+      86_400 * 7,
     )
   }
 
@@ -140,10 +206,15 @@ export async function fetchSeekerProfile(
   const domainCacheKey = `skr:reverse:${owner}`
   let cacheHit = false
 
-  if (env.ALARM_KV) {
-    const cached = await env.ALARM_KV.get(domainCacheKey)
+  const memDomain = MEM_SKR_REVERSE.get(owner)
+  if (memDomain && Date.now() < memDomain.expiresAt) {
+    skrDomain = memDomain.domain
+    cacheHit = true
+  } else {
+    const cached = await safeKvGetText(env, domainCacheKey)
     if (cached !== null) {
       skrDomain = cached === '__NONE__' ? null : cached
+      setBoundedMap(MEM_SKR_REVERSE, owner, { domain: skrDomain, expiresAt: Date.now() + 3_600_000 })
       cacheHit = true
     }
   }
@@ -157,9 +228,8 @@ export async function fetchSeekerProfile(
         const owned = await getSkrDomains(rpc, walletAddr)
         skrDomain = owned[0] ?? null
       }
-      if (env.ALARM_KV) {
-        await env.ALARM_KV.put(domainCacheKey, skrDomain ?? '__NONE__', { expirationTtl: 3600 })
-      }
+      setBoundedMap(MEM_SKR_REVERSE, owner, { domain: skrDomain, expiresAt: Date.now() + 3_600_000 })
+      await safeKvPut(env, domainCacheKey, skrDomain ?? '__NONE__', 3600)
     } catch {
       // Degrade cleanly to null domain so UI always falls back to truncated address
       skrDomain = null
@@ -198,14 +268,13 @@ export async function fetchSeekerProfile(
   // Read verified SGT status from server-side verified store (never trust client booleans)
   let hasVerifiedSgt = false
   let sgtMints: string[] = []
-  if (env.ALARM_KV) {
-    const verified = (await env.ALARM_KV.get(`seeker:verified:${owner}`, 'json')) as {
-      sgtMints?: string[]
-    } | null
-    if (verified?.sgtMints && verified.sgtMints.length > 0) {
-      hasVerifiedSgt = true
-      sgtMints = verified.sgtMints
-    }
+  const verified =
+    (await safeKvGetJson<{ sgtMints?: string[] }>(env, `seeker:verified:${owner}`)) ??
+    MEM_SEEKER_VERIFIED.get(owner) ??
+    null
+  if (verified?.sgtMints && verified.sgtMints.length > 0) {
+    hasVerifiedSgt = true
+    sgtMints = verified.sgtMints
   }
 
   return {

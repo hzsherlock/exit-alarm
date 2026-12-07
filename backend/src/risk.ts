@@ -9,6 +9,37 @@ import {
   type TokenSnapshot,
 } from './types'
 
+const SUBSCRIPT_DIGITS = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'] as const
+
+function toSubscript(num: number): string {
+  return String(num)
+    .split('')
+    .map((ch) => SUBSCRIPT_DIGITS[Number(ch)] ?? ch)
+    .join('')
+}
+
+export function formatAlertUsdPrice(price: number): string {
+  if (!Number.isFinite(price) || price <= 0) return '$0.00'
+  if (price >= 1) {
+    return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  }
+  if (price >= 0.01) return `$${price.toFixed(4)}`
+  if (price >= 0.0001) return `$${price.toFixed(6).replace(/0+$/, '')}`
+
+  const fixed = price.toFixed(14)
+  const match = /^0\.(0+)([1-9]\d*)/.exec(fixed)
+  if (!match) return `$${price.toFixed(8)}`
+
+  const zeroCount = match[1].length
+  const sigDigits = match[2].slice(0, 3)
+
+  if (zeroCount <= 5) {
+    return `$0.${'0'.repeat(zeroCount)}${sigDigits}`
+  }
+
+  return `$0.0${toSubscript(zeroCount)}${sigDigits}`
+}
+
 export function scoreToRiskLevel(score: number): RiskLevel {
   if (score >= 70) return 'CRITICAL'
   if (score >= 45) return 'HIGH'
@@ -284,7 +315,9 @@ export function evaluateAlertTriggers(params: {
 
   const floorPrice = rules.priceThresholds?.[current.mint]
   if (typeof floorPrice === 'number' && floorPrice > 0 && current.priceUsd <= floorPrice) {
-    reasons.push(`Price $${current.priceUsd.toPrecision(4)} crossed floor $${floorPrice}`)
+    reasons.push(
+      `Price ${formatAlertUsdPrice(current.priceUsd)} crossed floor ${formatAlertUsdPrice(floorPrice)}`,
+    )
   }
 
   if (current.riskScore >= rules.maxRiskScore && (!previous || previous.riskScore < rules.maxRiskScore)) {

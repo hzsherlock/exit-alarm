@@ -105,6 +105,35 @@ describe('evaluateAlertTriggers', () => {
     expect(event?.body).toContain('Data by CoinGecko API')
     expect(event?.reason).toContain('Liquidity dropped 60.0%')
   })
+
+  it('formats micro-cap price floor alerts without scientific e-notation', () => {
+    const mint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    const event = evaluateAlertTriggers({
+      owner: mint,
+      previous: null,
+      current: {
+        mint,
+        symbol: 'BONK',
+        priceUsd: 0.00000189,
+        liquidityUsd: 150_000,
+        top10HolderPct: 40,
+        riskScore: 15,
+        capturedAt: '2026-12-07T00:00:00Z',
+      },
+      priceChange1hPct: -5,
+      rules: {
+        ...DEFAULT_ALERT_RULES,
+        priceThresholds: {
+          [mint]: 0.0000021,
+        },
+      },
+    })
+
+    expect(event).not.toBeNull()
+    expect(event?.reason).toContain('$0.00000189')
+    expect(event?.reason).toContain('$0.0000021')
+    expect(event?.reason).not.toMatch(/\de-\d/i)
+  })
 })
 
 describe('resolveDataSource', () => {
