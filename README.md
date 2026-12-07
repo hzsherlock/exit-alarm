@@ -5,7 +5,7 @@
 Connect your Solana wallet once via Mobile Wallet Adapter (MWA) -> Exit Alarm auto-watches every SPL & Token-2022 token you hold -> computes an explainable **0–100 rug-pull risk score** from live CoinGecko onchain telemetry -> runs a 1-minute Cloudflare Worker cron to detect liquidity pulls, whale dumps, and price crashes -> triggers a high-priority notification -> tap -> one-tap exit to USDC via Jupiter signed with MWA.
 
 - **Demo Video (2m 08s, Live on Xiaomi 13 Ultra):** https://youtu.be/NZhYBDKf6tI
-- **Download Standalone Release APK (`v0.1.0`):** https://github.com/hzsherlock/exit-alarm/releases/tag/v0.1.0
+- **Download Standalone Release APK (`v0.2.0`):** https://github.com/hzsherlock/exit-alarm/releases/tag/v0.2.0
 - **Live Production API (Cloudflare Worker):** https://exit-alarm-api.exit-alarm-eymen.workers.dev
 - **Health Check:** `curl https://exit-alarm-api.exit-alarm-eymen.workers.dev/health`
 - **Live Demo Watchlist Endpoint:** `curl "https://exit-alarm-api.exit-alarm-eymen.workers.dev/portfolio?demo=true"`
@@ -84,6 +84,7 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
   - Mainnet `SKR` token balance display.
   - Server-side Sign-In-With-Solana (SIWS) + Token-2022 **Seeker Genesis Token (SGT)** verification via `@solana-mobile/skr-genesis-token` unlocking the **Seeker Pro** badge.
   - **Native Android Home-Screen Widget (`ExitAlarmWidgetProvider`):** 4x2 live shield widget displaying watched portfolio USD value, top threat symbol, 0–100 risk score, and `"Data by CoinGecko API"` attribution directly on Android home screens.
+  - **Native Kotlin Android `WorkManager` Background Monitor (`ExitAlarmBackgroundWorker`):** Runs natively even when Exit Alarm is completely closed or swiped away — polls our live Cloudflare Worker for rug alarms, updates the 4x2 home widget silently, and fires cold-start high-priority heads-up notifications that deep-link straight to **Exit to USDC** (verifiable in 10 seconds via **"Test Background Wakeup (10s, Works Closed)"** on the Alerts tab).
   - **Live Solana Threat Radar (`/radar`):** Paste any SPL mint for an instant rug scan, or browse live newly created high-risk pools and trending Solana pools powered by CoinGecko Pro.
 
 ---
@@ -98,8 +99,8 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
 2. Open **Exit Alarm** and tap **Connect Mobile Wallet (MWA)** -> authorize with Fake Wallet (or Phantom).
 3. Because Fake Wallet holds 0 SPL tokens, tap **"Load Demo Watchlist"** -> loads real Solana mints (`BONK`, `WIF`, `JUP`, `POPCAT` + 2 dynamically discovered live high-risk pools) with **100% live CoinGecko Pro data**.
 4. Tap any token to inspect the **0–100 Risk Breakdown**, **24h OHLCV chart**, security telemetry, and recent DEX trades.
-5. Tap **"Simulate Rug Alert"** -> fires a real Android high-priority notification -> tap the notification to jump directly to **Exit to USDC**.
-6. Tap **"Dry-Run Exit (MWA Sign)"** -> approves a real cryptographic MWA signature in Fake Wallet and displays the signed proof (or switch cluster to Mainnet with real balance to execute a live Jupiter swap).
+5. Open **Alerts** and tap **"Test Background Wakeup (10s, Works Closed)"** (or **"Simulate Rug Alert"**) -> close/swipe away the app -> 10 seconds later native Android `WorkManager` wakes up, fetches the live Cloudflare Worker alert, and fires a real heads-up notification -> tap it to cold-start directly into **Exit to USDC**.
+6. Review the live position-sized **Jupiter Swap v1** USDC quote -> tap **"Dry-Run Exit (MWA Sign)"** -> approves a real cryptographic MWA signature in Fake Wallet and displays the signed proof (or switch cluster to Mainnet with real balance to execute a live Jupiter swap).
 
 ---
 
@@ -133,5 +134,5 @@ cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 | :---: | :---: | :---: |
 | <img src="./screenshots/04-exit-mwa-signed.png" width="250" alt="MWA Signed Exit Proof" /> | <img src="./screenshots/05-threat-radar.png" width="250" alt="Live Solana Threat Radar" /> | <img src="./screenshots/06-tools-diagnostics.png" width="250" alt="Seeker Pro & MWA Diagnostics" /> |
 
-- **Standalone Release APK (`v0.1.0`):** [Download `app-release.apk`](https://github.com/hzsherlock/exit-alarm/releases/download/v0.1.0/app-release.apk) (**46.23 MB**, `arm64-v8a`, SHA-256 `597ED31573E02E69DB2226A7C1715384083A014B1FA1D4BB27BFA99BA1C4BA5A`) — [GitHub Release v0.1.0](https://github.com/hzsherlock/exit-alarm/releases/tag/v0.1.0).
+- **Standalone Release APK (`v0.2.0`):** [Download `app-release.apk`](https://github.com/hzsherlock/exit-alarm/releases/download/v0.2.0/app-release.apk) (**46.31 MB**, `arm64-v8a`, SHA-256 `4BB9922A38AE50EFC22F6D21558307BE7E267E5D8E1A7805332A1D58F078A252`) — [GitHub Release v0.2.0](https://github.com/hzsherlock/exit-alarm/releases/tag/v0.2.0).
 - **Demo Video (2m 08s):** [Watch on YouTube](https://youtu.be/NZhYBDKf6tI) (live Xiaomi 13 Ultra capture with English narration & captions; see [DEMO_SCRIPT.md](./DEMO_SCRIPT.md)).
