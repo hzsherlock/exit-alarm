@@ -72,6 +72,50 @@ describe('computeRiskAssessment', () => {
     expect(res.level).toBe('LOW')
     expect(res.factors.some((f) => f.id === 'top10_high')).toBe(true)
   })
+
+  it('describes 0-buy sell flow accurately without misleading x sells/buys ratio', () => {
+    const elevated = computeRiskAssessment({
+      mintAuthorityActive: false,
+      freezeAuthorityActive: false,
+      top10HolderPct: 30,
+      liquidityUsd: 500_000,
+      poolAgeHours: 500,
+      sellBuyRatio1h: null,
+      buys1h: 0,
+      sells1h: 2,
+      priceChange1hPct: 0,
+      gtScore: 70,
+      isHoneypot: 'no',
+      developerHoldingPct: 0,
+    })
+
+    expect(elevated.score).toBe(8)
+    const elevatedFactor = elevated.factors.find((f) => f.id === 'elevated_sells')
+    expect(elevatedFactor?.label).toContain('100% sell flow')
+    expect(elevatedFactor?.label).toContain('0 buys in 1h')
+    expect(elevatedFactor?.label).not.toContain('sells/buys')
+
+    const heavy = computeRiskAssessment({
+      mintAuthorityActive: false,
+      freezeAuthorityActive: false,
+      top10HolderPct: 30,
+      liquidityUsd: 500_000,
+      poolAgeHours: 500,
+      sellBuyRatio1h: null,
+      buys1h: 0,
+      sells1h: 5,
+      priceChange1hPct: 0,
+      gtScore: 70,
+      isHoneypot: 'no',
+      developerHoldingPct: 0,
+    })
+
+    expect(heavy.score).toBe(15)
+    const heavyFactor = heavy.factors.find((f) => f.id === 'sell_pressure')
+    expect(heavyFactor?.label).toContain('100% sell flow')
+    expect(heavyFactor?.label).toContain('0 buys in 1h')
+    expect(heavyFactor?.label).not.toContain('sells/buys')
+  })
 })
 
 describe('evaluateAlertTriggers', () => {

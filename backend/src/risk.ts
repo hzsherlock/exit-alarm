@@ -197,7 +197,32 @@ export function computeRiskAssessment(metrics: RiskMetrics): RiskAssessment {
     })
   }
 
-  if (metrics.sellBuyRatio1h !== null) {
+  const zeroBuySellFlow =
+    metrics.buys1h === 0 && typeof metrics.sells1h === 'number' && metrics.sells1h > 0
+
+  if (zeroBuySellFlow) {
+    const sellsCount = metrics.sells1h as number
+    if (sellsCount >= 3) {
+      rawScore += 15
+      factors.push({
+        id: 'sell_pressure',
+        label: `Heavy 1h sell pressure (100% sell flow — ${sellsCount} sells, 0 buys in 1h)`,
+        points: 15,
+        severity: 'danger',
+        explanation:
+          'All recorded transactions in the last hour were sells with zero buys, indicating one-sided exit flow.',
+      })
+    } else {
+      rawScore += 8
+      factors.push({
+        id: 'elevated_sells',
+        label: `100% sell flow (${sellsCount} sell${sellsCount > 1 ? 's' : ''}, 0 buys in 1h)`,
+        points: 8,
+        severity: 'warning',
+        explanation: 'Only sell transactions were recorded in the last hour with zero buys.',
+      })
+    }
+  } else if (metrics.sellBuyRatio1h !== null) {
     if (metrics.sellBuyRatio1h > 2) {
       rawScore += 15
       factors.push({

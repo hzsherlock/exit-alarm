@@ -55,6 +55,8 @@ export interface RiskMetrics {
   liquidityUsd: number | null
   poolAgeHours: number | null
   sellBuyRatio1h: number | null
+  buys1h?: number | null
+  sells1h?: number | null
   priceChange1hPct: number | null
   gtScore: number | null
   gtVerified?: boolean | null

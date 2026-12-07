@@ -174,11 +174,7 @@ export async function runScheduledMonitor(env: Env): Promise<{
         const topPool = token.topPools[0] ?? null
         const info = await fetchTokenInfo(env, mint).catch(() => null)
         const sellBuyRatio1h =
-          topPool && topPool.buys1h > 0
-            ? topPool.sells1h / topPool.buys1h
-            : topPool && topPool.sells1h > 0
-              ? topPool.sells1h
-              : null
+          topPool && topPool.buys1h > 0 ? topPool.sells1h / topPool.buys1h : null
 
         const risk = computeRiskAssessment({
           mintAuthorityActive: info ? info.mintAuthority === 'yes' : null,
@@ -187,6 +183,8 @@ export async function runScheduledMonitor(env: Env): Promise<{
           liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
           poolAgeHours: topPool?.poolAgeHours ?? null,
           sellBuyRatio1h,
+          buys1h: topPool?.buys1h ?? null,
+          sells1h: topPool?.sells1h ?? null,
           priceChange1hPct: topPool?.priceChange1hPct ?? null,
           gtScore: info?.gtScore ?? null,
           gtVerified: info ? info.gtVerified : null,

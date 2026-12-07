@@ -331,4 +331,68 @@ describe('Worker HTTP routes', () => {
     expect(cronStats.checkedOwners).toBeGreaterThanOrEqual(1)
     expect(cronStats.checkedMints).toBeGreaterThanOrEqual(1)
   })
+
+  it('computes demo-watchlist rawBalance using resolved market decimals (5 for BONK, 9 for 9-dec mint)', async () => {
+    const env = makeEnv()
+    const bonkMint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    const nineDecMint = '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr'
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/tokens/multi/')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: `solana_${bonkMint}`,
+                attributes: {
+                  address: bonkMint,
+                  name: 'Bonk',
+                  symbol: 'BONK',
+                  decimals: 5,
+                  price_usd: '0.00000192',
+                  total_reserve_in_usd: '500000',
+                },
+                relationships: { top_pools: { data: [] } },
+              },
+              {
+                id: `solana_${nineDecMint}`,
+                attributes: {
+                  address: nineDecMint,
+                  name: 'Popcat',
+                  symbol: 'POPCAT',
+                  decimals: 9,
+                  price_usd: '0.12',
+                  total_reserve_in_usd: '500000',
+                },
+                relationships: { top_pools: { data: [] } },
+              },
+            ],
+            included: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+
+    const res = await worker.fetch(
+      new Request(`https://exit-alarm.test/portfolio?mints=${bonkMint},${nineDecMint}`),
+      env,
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      tokens: Array<{ mint: string; decimals: number; uiBalance: number; rawBalance: string }>
+    }
+
+    const bonk = body.tokens.find((t) => t.mint === bonkMint)
+    const popcat = body.tokens.find((t) => t.mint === nineDecMint)
+    expect(bonk?.decimals).toBe(5)
+    expect(bonk?.rawBalance).toBe('100000000') // 1000 * 10^5
+    expect(popcat?.decimals).toBe(9)
+    expect(popcat?.rawBalance).toBe('1000000000000') // 1000 * 10^9
+  })
 })

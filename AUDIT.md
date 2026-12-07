@@ -95,7 +95,7 @@ Tested directly against live production edge (`https://exit-alarm-api.exit-alarm
 ### 3B. Mandatory README & Repo Requirements
 - Root `.env.example`, `backend/.env.example`, `app/.env.example`: **ALL PRESENT**
 - `README.md` sections (`How CoinGecko API is Used`, `How Solana Mobile is Used`, `.env.example`, Risk Score table, Judge Guide, APK/Screenshots/Demo Video placeholders): **ALL PRESENT**
-- Code checks: `backend` `tsc --noEmit` (**0 errors**) + Vitest (**12/12 passed**); `app` `tsc --noEmit` (**0 errors**) + `expo lint` (**0 errors, 0 warnings**).
+- Code checks: `backend` `tsc --noEmit` (**0 errors**) + Vitest (**18/18 passed**); `app` `tsc --noEmit` (**0 errors**) + `expo lint` (**0 errors, 0 warnings**).
 
 ---
 

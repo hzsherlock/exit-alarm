@@ -59,8 +59,7 @@ app.get('/radar', async (c) => {
   try {
     const { newPools, trendingPools } = await fetchSolanaRadarPools(c.env)
     const scoreItem = (item: (typeof newPools)[number]) => {
-      const sellBuyRatio1h =
-        item.buys1h > 0 ? item.sells1h / item.buys1h : item.sells1h > 0 ? item.sells1h : null
+      const sellBuyRatio1h = item.buys1h > 0 ? item.sells1h / item.buys1h : null
       const risk = computeRiskAssessment({
         mintAuthorityActive: null,
         freezeAuthorityActive: null,
@@ -68,6 +67,8 @@ app.get('/radar', async (c) => {
         liquidityUsd: item.liquidityUsd,
         poolAgeHours: item.poolAgeHours,
         sellBuyRatio1h,
+        buys1h: item.buys1h,
+        sells1h: item.sells1h,
         priceChange1hPct: item.priceChange1hPct,
         gtScore: null,
         gtVerified: item.category === 'new-pool' ? false : null,
@@ -138,11 +139,7 @@ async function buildEnrichedPortfolio(params: {
     const liquidityUsd = topPool?.reserveUsd ?? market?.totalReserveUsd ?? 0
 
     const sellBuyRatio1h =
-      topPool && topPool.buys1h > 0
-        ? topPool.sells1h / topPool.buys1h
-        : topPool && topPool.sells1h > 0
-          ? topPool.sells1h
-          : null
+      topPool && topPool.buys1h > 0 ? topPool.sells1h / topPool.buys1h : null
 
     const risk = computeRiskAssessment({
       mintAuthorityActive: info ? info.mintAuthority === 'yes' : null,
@@ -151,6 +148,8 @@ async function buildEnrichedPortfolio(params: {
       liquidityUsd: market ? liquidityUsd : null,
       poolAgeHours: topPool?.poolAgeHours ?? null,
       sellBuyRatio1h,
+      buys1h: topPool?.buys1h ?? null,
+      sells1h: topPool?.sells1h ?? null,
       priceChange1hPct: topPool?.priceChange1hPct ?? null,
       gtScore: info?.gtScore ?? null,
       gtVerified: info ? info.gtVerified : null,
@@ -158,13 +157,19 @@ async function buildEnrichedPortfolio(params: {
       developerHoldingPct: info?.developerHoldingPct ?? null,
     })
 
+    const decimals = market?.decimals ?? seed.decimals
+    const rawBalance =
+      seed.programType === 'demo-watchlist'
+        ? BigInt(Math.round(seed.uiBalance * Math.pow(10, decimals))).toString()
+        : seed.rawBalance
+
     return {
       mint: seed.mint,
       symbol: market?.symbol ?? info?.symbol ?? seed.fallbackSymbol ?? seed.mint.slice(0, 6),
       name: market?.name ?? info?.name ?? seed.fallbackSymbol ?? 'Unknown SPL Token',
       imageUrl: market?.imageUrl ?? info?.imageUrl ?? null,
-      decimals: market?.decimals ?? seed.decimals,
-      rawBalance: seed.rawBalance,
+      decimals,
+      rawBalance,
       uiBalance: seed.uiBalance,
       priceUsd,
       usdValue,
@@ -385,11 +390,7 @@ app.get('/token/:mint', async (c) => {
       : [[], []]
 
     const sellBuyRatio1h =
-      primaryPool && primaryPool.buys1h > 0
-        ? primaryPool.sells1h / primaryPool.buys1h
-        : primaryPool && primaryPool.sells1h > 0
-          ? primaryPool.sells1h
-          : null
+      primaryPool && primaryPool.buys1h > 0 ? primaryPool.sells1h / primaryPool.buys1h : null
 
     const liquidityUsd = primaryPool?.reserveUsd ?? market?.totalReserveUsd ?? 0
 
@@ -400,6 +401,8 @@ app.get('/token/:mint', async (c) => {
       liquidityUsd,
       poolAgeHours: primaryPool?.poolAgeHours ?? null,
       sellBuyRatio1h,
+      buys1h: primaryPool?.buys1h ?? null,
+      sells1h: primaryPool?.sells1h ?? null,
       priceChange1hPct: primaryPool?.priceChange1hPct ?? null,
       gtScore: info?.gtScore ?? null,
       gtVerified: info ? info.gtVerified : null,

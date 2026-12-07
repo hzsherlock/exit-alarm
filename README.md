@@ -57,7 +57,7 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
 
 | Signal | Points | Plain-Language Explanation |
 | :--- | :---: | :--- |
-| Honeypot flag detected | `+35` | Onchain telemetry flagged honeypot behavior |
+| Honeypot flag detected | `+25` | Onchain telemetry flagged honeypot behavior |
 | Mint authority not renounced | `+25` | Deployer can still mint unlimited supply |
 | Freeze authority active | `+15` | Authority can freeze accounts and block exits |
 | Top-10 holder share `> 50%` / `> 80%` | `+15` / `+25` | Concentrated whale ownership (exempts CoinGecko-verified deep-liquidity protocol treasuries `<= 70%`) |
