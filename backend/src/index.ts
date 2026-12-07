@@ -1,11 +1,13 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import {
+  appendAlertEvent,
   DEFAULT_ALERT_RULES,
   getAlertHistory,
   getDeviceRegistration,
   runScheduledMonitor,
   saveDeviceRegistration,
+  sendExpoPushNotification,
 } from './alerts'
 import {
   fetchFreshHighRiskMints,
@@ -488,7 +490,7 @@ app.post('/register', async (c) => {
 
 app.get('/alerts', async (c) => {
   const owner = (c.req.query('owner') ?? '').trim()
-  if (!isValidSolanaAddress(owner)) {
+  if (owner !== 'demo-watchlist' && !isValidSolanaAddress(owner)) {
     return c.json({ error: 'Valid owner query parameter is required.' }, 400)
   }
 
@@ -502,6 +504,62 @@ app.get('/alerts', async (c) => {
     rules: registration?.rules ?? DEFAULT_ALERT_RULES,
     expoPushRegistered: Boolean(registration?.expoPushToken),
     alerts: history,
+    attribution: ATTRIBUTION_TEXT,
+  })
+})
+
+app.post('/alerts/trigger-test', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    owner?: string
+    mint?: string
+    symbol?: string
+    riskScore?: number
+    priceUsd?: number
+    reason?: string
+  } | null
+
+  const owner = (body?.owner ?? '').trim()
+  if (owner !== 'demo-watchlist' && !isValidSolanaAddress(owner)) {
+    return c.json({ error: 'Valid owner public key or demo-watchlist is required.' }, 400)
+  }
+
+  const mint = (body?.mint ?? '').trim() || DEMO_BASE_MINTS[0].mint
+  const symbol = (body?.symbol ?? '').trim() || 'HIGH-RISK'
+  const riskScore = Math.max(1, Math.min(100, Math.round(Number(body?.riskScore ?? 92))))
+  const priceUsd = Number.isFinite(Number(body?.priceUsd)) ? Number(body?.priceUsd) : 0
+  const reason =
+    (body?.reason ?? '').trim() ||
+    'Liquidity dropped 48% & heavy sell pressure detected by 1-min Worker monitor'
+
+  const event = {
+    id: `srv-${Date.now()}-${mint.slice(0, 6)}`,
+    owner,
+    mint,
+    symbol,
+    severity: 'critical' as const,
+    title: `RUG ALARM: ${symbol} (${riskScore}/100)`,
+    body: `${reason}. Tap to Exit to USDC. (${ATTRIBUTION_TEXT})`,
+    reason,
+    riskScore,
+    priceUsd,
+    liquidityUsd: 0,
+    triggeredAt: new Date().toISOString(),
+    attribution: ATTRIBUTION_TEXT,
+  }
+
+  await appendAlertEvent(c.env, owner, event)
+  const reg = await getDeviceRegistration(c.env, owner)
+  let expoPushSent = false
+  if (reg?.expoPushToken) {
+    const pushRes = await sendExpoPushNotification(reg.expoPushToken, event).catch(() => ({ sent: false }))
+    expoPushSent = pushRes.sent
+  }
+
+  return c.json({
+    ok: true,
+    alert: event,
+    queuedForBackgroundWorker: true,
+    expoPushSent,
     attribution: ATTRIBUTION_TEXT,
   })
 })

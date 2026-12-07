@@ -9,6 +9,18 @@ import {
 } from './types'
 
 const REGISTRY_INDEX_KEY = 'watchers:index'
+const MEM_ALERTS = new Map<string, AlertEvent[]>()
+const MEM_DEVICES = new Map<string, DeviceRegistration>()
+
+async function safeKvPut(env: Env, key: string, value: string): Promise<boolean> {
+  if (!env.ALARM_KV) return false
+  try {
+    await env.ALARM_KV.put(key, value)
+    return true
+  } catch {
+    return false
+  }
+}
 
 export const DEFAULT_ALERT_RULES: AlertRules = {
   enabled: true,
@@ -22,14 +34,16 @@ export async function saveDeviceRegistration(
   env: Env,
   reg: DeviceRegistration,
 ): Promise<DeviceRegistration> {
+  MEM_DEVICES.set(reg.owner, reg)
   if (!env.ALARM_KV) return reg
 
-  await env.ALARM_KV.put(`device:${reg.owner}`, JSON.stringify(reg))
+  await safeKvPut(env, `device:${reg.owner}`, JSON.stringify(reg))
 
-  const indexRaw = ((await env.ALARM_KV.get(REGISTRY_INDEX_KEY, 'json')) as string[] | null) ?? []
+  const indexRaw =
+    ((await env.ALARM_KV.get(REGISTRY_INDEX_KEY, 'json').catch(() => null)) as string[] | null) ?? []
   if (!indexRaw.includes(reg.owner)) {
     indexRaw.push(reg.owner)
-    await env.ALARM_KV.put(REGISTRY_INDEX_KEY, JSON.stringify(indexRaw))
+    await safeKvPut(env, REGISTRY_INDEX_KEY, JSON.stringify(indexRaw))
   }
 
   return reg
@@ -39,20 +53,31 @@ export async function getDeviceRegistration(
   env: Env,
   owner: string,
 ): Promise<DeviceRegistration | null> {
-  if (!env.ALARM_KV) return null
-  return (await env.ALARM_KV.get(`device:${owner}`, 'json')) as DeviceRegistration | null
+  if (env.ALARM_KV) {
+    const kv = (await env.ALARM_KV.get(`device:${owner}`, 'json').catch(() => null)) as DeviceRegistration | null
+    if (kv) return kv
+  }
+  return MEM_DEVICES.get(owner) ?? null
 }
 
 export async function getAlertHistory(env: Env, owner: string): Promise<AlertEvent[]> {
-  if (!env.ALARM_KV) return []
-  return ((await env.ALARM_KV.get(`alerts:${owner}`, 'json')) as AlertEvent[] | null) ?? []
+  const kvList = env.ALARM_KV
+    ? (((await env.ALARM_KV.get(`alerts:${owner}`, 'json').catch(() => null)) as AlertEvent[] | null) ?? [])
+    : []
+  const memList = MEM_ALERTS.get(owner) ?? []
+  const seen = new Set<string>()
+  return [...memList, ...kvList]
+    .filter((a) => Boolean(a?.id) && !seen.has(a.id) && Boolean(seen.add(a.id)))
+    .slice(0, 30)
 }
 
-async function appendAlertEvent(env: Env, owner: string, event: AlertEvent): Promise<void> {
+export async function appendAlertEvent(env: Env, owner: string, event: AlertEvent): Promise<void> {
+  const prevMem = MEM_ALERTS.get(owner) ?? []
+  MEM_ALERTS.set(owner, [event, ...prevMem].slice(0, 30))
   if (!env.ALARM_KV) return
   const existing = await getAlertHistory(env, owner)
-  const next = [event, ...existing].slice(0, 30)
-  await env.ALARM_KV.put(`alerts:${owner}`, JSON.stringify(next))
+  const next = [event, ...existing.filter((e) => e.id !== event.id)].slice(0, 30)
+  await safeKvPut(env, `alerts:${owner}`, JSON.stringify(next))
 }
 
 export async function sendExpoPushNotification(

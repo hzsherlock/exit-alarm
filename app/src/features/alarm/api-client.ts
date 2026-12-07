@@ -103,6 +103,25 @@ export function fetchServerAlerts(owner: string): Promise<{
   return apiJson(`/alerts?owner=${encodeURIComponent(owner)}`)
 }
 
+export function triggerServerBackgroundAlert(params: {
+  owner: string
+  mint?: string
+  symbol?: string
+  riskScore?: number
+  priceUsd?: number
+  reason?: string
+}): Promise<{
+  ok: boolean
+  alert: AlertEvent
+  queuedForBackgroundWorker: boolean
+  expoPushSent: boolean
+}> {
+  return apiJson('/alerts/trigger-test', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
 export function fetchExitQuote(params: {
   inputMint: string
   amount: string

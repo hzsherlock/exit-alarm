@@ -185,4 +185,39 @@ describe('Worker HTTP routes', () => {
     expect(body.symbol).toBe('Bonk')
     expect(body.priceUsd).toBeCloseTo(0.0000018, 8)
   })
+
+  it('queues server rug alert via POST /alerts/trigger-test and returns it from GET /alerts for WorkManager', async () => {
+    const env = makeEnv()
+    const triggerRes = await worker.fetch(
+      new Request('https://exit-alarm.test/alerts/trigger-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          owner: 'demo-watchlist',
+          symbol: 'HALH',
+          riskScore: 98,
+          priceUsd: 0.000000488,
+        }),
+      }),
+      env,
+    )
+    expect(triggerRes.status).toBe(200)
+    const triggered = (await triggerRes.json()) as {
+      ok: boolean
+      queuedForBackgroundWorker: boolean
+      alert: { id: string; title: string; body: string }
+    }
+    expect(triggered.ok).toBe(true)
+    expect(triggered.queuedForBackgroundWorker).toBe(true)
+    expect(triggered.alert.title).toContain('HALH')
+    expect(triggered.alert.body).toContain('Data by CoinGecko API')
+
+    const pollRes = await worker.fetch(
+      new Request('https://exit-alarm.test/alerts?owner=demo-watchlist'),
+      env,
+    )
+    expect(pollRes.status).toBe(200)
+    const polled = (await pollRes.json()) as { alerts: Array<{ id: string }> }
+    expect(polled.alerts[0]?.id).toBe(triggered.alert.id)
+  })
 })

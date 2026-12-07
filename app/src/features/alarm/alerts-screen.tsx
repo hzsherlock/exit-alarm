@@ -5,13 +5,13 @@ import { useRouter } from 'expo-router'
 import { Button } from 'heroui-native/button'
 import { Card } from 'heroui-native/card'
 import { useToast } from 'heroui-native/toast'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Pressable, ScrollView, Switch, Text, View } from 'react-native'
 
 import { useTheme } from '@/features/shell/data-access/use-theme'
 import { formatError } from '@/features/wallet/util/format-error'
-import { registerAlertRules } from './api-client'
-import { triggerSimulatedRugAlert } from './notifications'
+import { registerAlertRules, triggerServerBackgroundAlert } from './api-client'
+import { ensureNotificationPermissions, triggerSimulatedRugAlert } from './notifications'
 import {
   $alertRules,
   $demoMode,
@@ -21,6 +21,12 @@ import {
 } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
 import { useExitAlarmPortfolio } from './wallet-tokens'
+import {
+  type BackgroundMonitorStatus,
+  configureAndroidBackgroundMonitor,
+  getAndroidBackgroundMonitorStatus,
+  scheduleAndroidBackgroundWakeup,
+} from './widget-bridge'
 
 const SENSITIVITY_PRESETS = [
   { label: 'Strict (45+)', maxRiskScore: 45, liquidityDropPct: 25, priceDrop1hPct: 15 },
@@ -42,6 +48,57 @@ export function AlertsScreen() {
 
   const [syncing, setSyncing] = useState(false)
   const [simulating, setSimulating] = useState(false)
+  const [armingBg, setArmingBg] = useState(false)
+  const [bgStatus, setBgStatus] = useState<BackgroundMonitorStatus | null>(null)
+
+  useEffect(() => {
+    void getAndroidBackgroundMonitorStatus().then((status) => {
+      if (status) setBgStatus(status)
+    })
+  }, [rules.enabled])
+
+  async function handleArmBackgroundTest() {
+    if (armingBg) return
+    setArmingBg(true)
+    try {
+      await ensureNotificationPermissions()
+      const ownerKey = account?.address.toString() ?? 'demo-watchlist'
+      configureAndroidBackgroundMonitor({
+        owner: ownerKey,
+        demoMode,
+        enabled: true,
+      })
+      const topToken = tokens[0]
+      await triggerServerBackgroundAlert({
+        owner: ownerKey,
+        mint: topToken?.mint,
+        symbol: topToken?.symbol ?? 'HIGH-RISK',
+        riskScore: Math.max(85, topToken?.risk.score ?? 92),
+        priceUsd: topToken?.priceUsd ?? 0,
+      })
+      const scheduled = scheduleAndroidBackgroundWakeup(10)
+      const latestStatus = await getAndroidBackgroundMonitorStatus()
+      if (latestStatus) setBgStatus(latestStatus)
+
+      toast.show({
+        label: scheduled ? 'Background Worker Armed (10s)' : 'Server Alert Queued',
+        description: scheduled
+          ? 'You can close or lock the app now — native Android WorkManager will wake up in 10s, fetch from Cloudflare Worker, and fire a heads-up alarm.'
+          : 'Server alert queued on Cloudflare Worker KV.',
+        placement: 'top',
+        variant: 'success',
+      })
+    } catch (error) {
+      toast.show({
+        label: 'Background test error',
+        description: formatError(error),
+        placement: 'bottom',
+        variant: 'danger',
+      })
+    } finally {
+      setArmingBg(false)
+    }
+  }
 
   async function handleSyncToWorker() {
     if (!account) {
@@ -124,7 +181,14 @@ export function AlertsScreen() {
             </Text>
           </View>
           <Switch
-            onValueChange={(enabled) => updateAlertRules({ enabled })}
+            onValueChange={(enabled) => {
+              updateAlertRules({ enabled })
+              configureAndroidBackgroundMonitor({
+                owner: account?.address.toString() ?? 'demo-watchlist',
+                demoMode,
+                enabled,
+              })
+            }}
             thumbColor={rules.enabled ? '#EF4444' : '#9CA3AF'}
             trackColor={{ false: '#374151', true: '#EF444455' }}
             value={rules.enabled}
@@ -191,6 +255,42 @@ export function AlertsScreen() {
             </View>
           </Button>
         </View>
+      </Card>
+
+      {/* Native Android WorkManager Background Monitor */}
+      <Card className="gap-2.5 p-4">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-2">
+            <Ionicons color="#22C55E" name="hardware-chip-outline" size={18} />
+            <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+              BACKGROUND SHIELD (ANDROID WORKMANAGER)
+            </Text>
+          </View>
+          <Text className="text-[11px] font-bold text-green-500">
+            {rules.enabled ? 'ACTIVE' : 'PAUSED'}
+          </Text>
+        </View>
+        <Text className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+          Native Kotlin WorkManager polls our Cloudflare Worker even when Exit Alarm is closed or locked, refreshing the 4x2 home widget and firing cold-start heads-up rug alarms that deep-link straight to Exit to USDC.
+        </Text>
+        {bgStatus?.lastCheckAt ? (
+          <Text className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+            {`Last OS wakeup: ${bgStatus.lastCheckAt} (${bgStatus.lastCheckStatus})`}
+          </Text>
+        ) : null}
+        <Button
+          isDisabled={armingBg}
+          onPress={() => void handleArmBackgroundTest()}
+          size="sm"
+          variant="outline"
+        >
+          <View className="flex-row items-center gap-1.5">
+            <Ionicons color={tintColor} name="timer-outline" size={16} />
+            <Button.Label>
+              {armingBg ? 'Arming Worker...' : 'Test Background Wakeup (10s, Works Closed)'}
+            </Button.Label>
+          </View>
+        </Button>
       </Card>
 
       {/* Per-Token Toggles */}

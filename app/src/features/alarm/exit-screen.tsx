@@ -68,13 +68,25 @@ export function ExitFlowScreen() {
     summary: string
   } | null>(null)
 
-  // Compute raw amount to quote (for demo/0-balance use a realistic live sample so Jupiter quote works)
-  const baseRawAmount = hasRealBalance
-    ? BigInt(String(params.rawBalance))
-    : BigInt(Math.max(1, Math.round(100 * Math.pow(10, Math.min(decimals, 6)))))
+  // Compute raw amount to quote using real wallet balance or realistic demo position size
+  const parsedParamRaw =
+    Boolean(params.rawBalance) && /^\d+$/.test(String(params.rawBalance)) && BigInt(String(params.rawBalance)) > 0n
+      ? BigInt(String(params.rawBalance))
+      : null
+  const parsedUiBalance = Number(params.uiBalance ?? 0)
+  const fallbackUiAmount =
+    parsedUiBalance > 0
+      ? parsedUiBalance
+      : priceUsd > 0
+        ? Math.max(100, Math.round(25 / priceUsd))
+        : 100
+  const scaleFactor = Math.pow(10, Math.min(decimals, 9))
+  const baseRawAmount =
+    hasRealBalance && parsedParamRaw
+      ? parsedParamRaw
+      : parsedParamRaw ?? BigInt(Math.max(1, Math.round(fallbackUiAmount * scaleFactor)))
   const quoteRawAmount = ((baseRawAmount * BigInt(pct)) / 100n).toString()
-  const displayUiAmount =
-    (Number(params.uiBalance ?? 100) * pct) / 100
+  const displayUiAmount = (fallbackUiAmount * pct) / 100
 
   const quoteQuery = useQuery({
     queryKey: ['exit-alarm-quote', tokenMint, quoteRawAmount, isDryRunMode, account?.address ?? 'none'],

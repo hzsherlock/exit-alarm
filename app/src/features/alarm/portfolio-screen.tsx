@@ -16,14 +16,14 @@ import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-bu
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { formatError } from '@/features/wallet/util/format-error'
 import { triggerSimulatedRugAlert } from './notifications'
-import { $demoMode, $seekerProVerified, setDemoMode } from './store'
+import { $alertRules, $demoMode, $seekerProVerified, setDemoMode } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
 import { asciiUpper, formatUsdCompact } from './ui/format'
 import { RiskGauge } from './ui/risk-gauge'
 import { TokenRowCard } from './ui/token-row-card'
 import { useSkrBalance } from './use-skr-balance'
 import { useExitAlarmPortfolio } from './wallet-tokens'
-import { syncAndroidHomeWidget } from './widget-bridge'
+import { configureAndroidBackgroundMonitor, syncAndroidHomeWidget } from './widget-bridge'
 
 export function ExitAlarmPortfolioScreen() {
   const wallet = useMobileWallet()
@@ -33,6 +33,7 @@ export function ExitAlarmPortfolioScreen() {
   const { toast } = useToast()
 
   const demoMode = useStore($demoMode)
+  const alertRules = useStore($alertRules)
   const seekerProVerified = useStore($seekerProVerified)
   const [simulating, setSimulating] = useState(false)
 
@@ -58,6 +59,14 @@ export function ExitAlarmPortfolioScreen() {
   useEffect(() => {
     syncAndroidHomeWidget(portfolio)
   }, [portfolio])
+
+  useEffect(() => {
+    configureAndroidBackgroundMonitor({
+      owner: account?.address.toString() ?? 'demo-watchlist',
+      demoMode,
+      enabled: alertRules.enabled,
+    })
+  }, [account?.address, demoMode, alertRules.enabled])
 
   async function handleSimulateAlert() {
     if (simulating) return
