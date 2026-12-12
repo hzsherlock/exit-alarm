@@ -5,8 +5,14 @@ import * as Notifications from 'expo-notifications'
 import { useRouter } from 'expo-router'
 import { Tabs } from 'expo-router/js-tabs'
 import { useEffect } from 'react'
+import { AppState, DeviceEventEmitter } from 'react-native'
 
+import { extractSolanaMintFromText } from '@/features/alarm/api-client'
 import { $demoMode } from '@/features/alarm/store'
+import {
+  clearAndroidSharedIntentText,
+  getAndroidSharedIntentText,
+} from '@/features/alarm/widget-bridge'
 import { AppProviders } from '@/features/core/data-access/app-providers'
 import { useTheme } from '@/features/shell/data-access/use-theme'
 
@@ -52,6 +58,45 @@ function AppTabs() {
       }
     })
     return () => sub.remove()
+  }, [router])
+
+  useEffect(() => {
+    const handleSharedText = (rawText: string) => {
+      const mint = extractSolanaMintFromText(rawText)
+      if (!mint) return
+      clearAndroidSharedIntentText()
+      router.push({
+        pathname: '/token/[mint]',
+        params: { mint },
+      })
+    }
+
+    const checkPendingShare = () => {
+      void getAndroidSharedIntentText().then((text) => {
+        if (text) {
+          handleSharedText(text)
+        }
+      })
+    }
+
+    checkPendingShare()
+
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        checkPendingShare()
+      }
+    })
+
+    const shareEventSub = DeviceEventEmitter.addListener('ExitAlarmSharedText', (text: unknown) => {
+      if (typeof text === 'string' && text.length > 0) {
+        handleSharedText(text)
+      }
+    })
+
+    return () => {
+      appStateSub.remove()
+      shareEventSub.remove()
+    }
   }, [router])
 
   return (

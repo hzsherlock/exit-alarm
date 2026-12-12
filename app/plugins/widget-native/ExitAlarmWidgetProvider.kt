@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.widget.RemoteViews
 
 class ExitAlarmWidgetProvider : AppWidgetProvider() {
@@ -29,6 +30,9 @@ class ExitAlarmWidgetProvider : AppWidgetProvider() {
     const val KEY_RISK_LEVEL = "risk_level"
     const val KEY_TOKEN_COUNT = "token_count"
     const val KEY_UPDATED_AT = "updated_at"
+    const val KEY_TOP_MINT = "top_mint"
+    const val KEY_CRITICAL_COUNT = "critical_count"
+    const val KEY_DEMO_MODE = "demo_mode"
 
     fun refreshAll(context: Context) {
       val manager = AppWidgetManager.getInstance(context)
@@ -60,6 +64,8 @@ class ExitAlarmWidgetProvider : AppWidgetProvider() {
       val riskLevel = prefs.getString(KEY_RISK_LEVEL, "LOW") ?: "LOW"
       val tokenCount = prefs.getInt(KEY_TOKEN_COUNT, 0)
       val updatedAt = prefs.getString(KEY_UPDATED_AT, "Live") ?: "Live"
+      val topMint = prefs.getString(KEY_TOP_MINT, "") ?: ""
+      val demoMode = prefs.getBoolean(KEY_DEMO_MODE, false)
 
       val color = riskColor(riskScore)
       val views = RemoteViews(context.packageName, R.layout.exit_alarm_widget)
@@ -77,13 +83,34 @@ class ExitAlarmWidgetProvider : AppWidgetProvider() {
       val launchIntent = Intent(context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
       }
-      val pendingIntent = PendingIntent.getActivity(
+      val portfolioPendingIntent = PendingIntent.getActivity(
         context,
-        0,
+        appWidgetId * 10 + 1,
         launchIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
-      views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+      views.setOnClickPendingIntent(R.id.widget_root, portfolioPendingIntent)
+      views.setOnClickPendingIntent(R.id.widget_portfolio_box, portfolioPendingIntent)
+
+      val threatUri = if (topMint.isNotEmpty() && riskScore >= 45) {
+        val demoSuffix = if (demoMode) "&programType=demo-watchlist" else ""
+        Uri.parse(
+          "exit-alarm://exit/${Uri.encode(topMint)}?symbol=${Uri.encode(riskSymbol)}&riskScore=$riskScore&pct=100$demoSuffix",
+        )
+      } else {
+        Uri.parse("exit-alarm://radar")
+      }
+      val threatIntent = Intent(Intent.ACTION_VIEW, threatUri).apply {
+        setPackage(context.packageName)
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      }
+      val threatPendingIntent = PendingIntent.getActivity(
+        context,
+        appWidgetId * 10 + 2,
+        threatIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      views.setOnClickPendingIntent(R.id.widget_threat_box, threatPendingIntent)
 
       appWidgetManager.updateAppWidget(appWidgetId, views)
     }

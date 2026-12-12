@@ -42,10 +42,13 @@
         android:paddingBottom="8dp">
 
         <LinearLayout
+            android:id="@+id/widget_portfolio_box"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:clickable="true"
+            android:orientation="vertical"
+            android:paddingEnd="6dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -74,10 +77,13 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/widget_threat_box"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:clickable="true"
             android:gravity="end"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:padding="6dp">
 
             <TextView
                 android:layout_width="wrap_content"

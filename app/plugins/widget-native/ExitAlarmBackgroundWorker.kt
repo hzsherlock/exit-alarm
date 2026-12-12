@@ -75,6 +75,7 @@ class ExitAlarmBackgroundWorker(
                   body = body,
                   riskScore = riskScore,
                   priceUsd = priceUsd,
+                  demoMode = demoMode,
                 )
 
                 prefs.edit().putString(KEY_LAST_ALERT_ID, alertId).apply()
@@ -100,12 +101,29 @@ class ExitAlarmBackgroundWorker(
         val tokenCount = tokensArr?.length() ?: 0
         var topSymbol = "ALL SAFE"
         var topLevel = "LOW"
+        var topMint = portfolioJson.optString("highestRiskMint", "")
+        if (topMint == "null") topMint = ""
         if (tokensArr != null && tokenCount > 0) {
           val first = tokensArr.optJSONObject(0)
           if (first != null) {
             topSymbol = first.optString("symbol", "ALL SAFE")
             topLevel = first.optJSONObject("risk")?.optString("level", "LOW") ?: "LOW"
+            if (topMint.isEmpty()) {
+              topMint = first.optString("mint", "")
+            }
           }
+        }
+        val criticalCount = if (portfolioJson.has("criticalCount") && !portfolioJson.isNull("criticalCount")) {
+          portfolioJson.optInt("criticalCount", 0)
+        } else {
+          var count = 0
+          if (tokensArr != null) {
+            for (i in 0 until tokensArr.length()) {
+              val score = tokensArr.optJSONObject(i)?.optJSONObject("risk")?.optInt("score", 0) ?: 0
+              if (score >= 70) count++
+            }
+          }
+          count
         }
 
         val widgetPrefs = applicationContext.getSharedPreferences(
@@ -119,9 +137,13 @@ class ExitAlarmBackgroundWorker(
           .putString(ExitAlarmWidgetProvider.KEY_RISK_LEVEL, topLevel)
           .putInt(ExitAlarmWidgetProvider.KEY_TOKEN_COUNT, tokenCount)
           .putString(ExitAlarmWidgetProvider.KEY_UPDATED_AT, nowLabel)
+          .putString(ExitAlarmWidgetProvider.KEY_TOP_MINT, topMint)
+          .putInt(ExitAlarmWidgetProvider.KEY_CRITICAL_COUNT, criticalCount)
+          .putBoolean(ExitAlarmWidgetProvider.KEY_DEMO_MODE, demoMode)
           .apply()
 
         ExitAlarmWidgetProvider.refreshAll(applicationContext)
+        ExitAlarmPanicWidgetProvider.refreshAll(applicationContext)
       }
 
       prefs.edit()
@@ -145,7 +167,7 @@ class ExitAlarmBackgroundWorker(
       connectTimeout = 8000
       readTimeout = 8000
       setRequestProperty("Accept", "application/json")
-      setRequestProperty("User-Agent", "ExitAlarm-Android-WorkManager/0.2.0")
+      setRequestProperty("User-Agent", "ExitAlarm-Android-WorkManager/1.0.0")
     }
     return try {
       val code = conn.responseCode
@@ -177,6 +199,7 @@ class ExitAlarmBackgroundWorker(
     body: String,
     riskScore: Int,
     priceUsd: Double,
+    demoMode: Boolean,
   ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       val granted = ContextCompat.checkSelfPermission(
@@ -203,10 +226,13 @@ class ExitAlarmBackgroundWorker(
 
     val safeMint = Uri.encode(mint)
     val safeSym = Uri.encode(symbol)
+    val demoAmpSuffix = if (demoMode) "&programType=demo-watchlist" else ""
+    val demoQuerySuffix = if (demoMode) "?programType=demo-watchlist" else ""
+    val exitUri = Uri.parse(
+      "exit-alarm://exit/$safeMint?symbol=$safeSym&priceUsd=$priceUsd&riskScore=$riskScore&pct=100$demoAmpSuffix",
+    )
     val deepLink = if (mint.isNotEmpty()) {
-      Uri.parse(
-        "exit-alarm://exit/$safeMint?symbol=$safeSym&priceUsd=$priceUsd&riskScore=$riskScore&programType=demo-watchlist",
-      )
+      exitUri
     } else {
       Uri.parse("exit-alarm://alerts")
     }
@@ -223,7 +249,7 @@ class ExitAlarmBackgroundWorker(
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+    val builder = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.mipmap.ic_launcher)
       .setContentTitle(title)
       .setContentText(body)
@@ -233,9 +259,35 @@ class ExitAlarmBackgroundWorker(
       .setAutoCancel(true)
       .setDefaults(NotificationCompat.DEFAULT_ALL)
       .setContentIntent(pendingIntent)
-      .build()
 
-    manager.notify(alertId.hashCode(), notification)
+    if (mint.isNotEmpty()) {
+      val exitActionIntent = Intent(Intent.ACTION_VIEW, exitUri).apply {
+        setPackage(context.packageName)
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      }
+      val exitActionPending = PendingIntent.getActivity(
+        context,
+        alertId.hashCode() + 1,
+        exitActionIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      builder.addAction(0, "⚡ Exit 100% USDC", exitActionPending)
+
+      val riskUri = Uri.parse("exit-alarm://token/$safeMint$demoQuerySuffix")
+      val riskActionIntent = Intent(Intent.ACTION_VIEW, riskUri).apply {
+        setPackage(context.packageName)
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      }
+      val riskActionPending = PendingIntent.getActivity(
+        context,
+        alertId.hashCode() + 2,
+        riskActionIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      builder.addAction(0, "📊 Risk Proof", riskActionPending)
+    }
+
+    manager.notify(alertId.hashCode(), builder.build())
   }
 
   companion object {

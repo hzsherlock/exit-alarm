@@ -19,6 +19,9 @@ interface ExitAlarmWidgetNativeModule {
     highestRiskLevel: string,
     tokenCount: number,
     updatedLabel: string,
+    highestRiskMint: string,
+    criticalCount: number,
+    demoMode: boolean,
   ) => void
   configureBackgroundMonitor?: (
     apiBaseUrl: string,
@@ -28,6 +31,9 @@ interface ExitAlarmWidgetNativeModule {
   ) => void
   scheduleBackgroundCheckNow?: (delaySeconds: number) => void
   getBackgroundMonitorStatus?: () => Promise<BackgroundMonitorStatus>
+  getSharedIntentText?: () => Promise<string>
+  clearSharedIntentText?: () => void
+  getClipboardText?: () => Promise<string>
 }
 
 function getNativeModule(): ExitAlarmWidgetNativeModule | undefined {
@@ -41,6 +47,10 @@ export function syncAndroidHomeWidget(portfolio: PortfolioResponse | undefined) 
   if (!mod?.updateWidget) return
 
   const topThreat = portfolio.tokens[0]
+  const highestRiskMint = portfolio.highestRiskMint ?? topThreat?.mint ?? ''
+  const criticalCount =
+    portfolio.criticalCount ?? portfolio.tokens.filter((t) => t.risk.score >= 70).length
+  const isDemoMode = portfolio.mode === 'demo-watchlist'
   try {
     mod.updateWidget(
       formatUsdCompact(portfolio.totalUsdValue),
@@ -49,6 +59,9 @@ export function syncAndroidHomeWidget(portfolio: PortfolioResponse | undefined) 
       topThreat?.risk.level ?? 'LOW',
       portfolio.tokens.length,
       new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      highestRiskMint,
+      criticalCount,
+      isDemoMode,
     )
   } catch {
     // Non-fatal: widget may not be pinned on home screen yet
@@ -89,5 +102,35 @@ export async function getAndroidBackgroundMonitorStatus(): Promise<BackgroundMon
     return await mod.getBackgroundMonitorStatus()
   } catch {
     return null
+  }
+}
+
+export async function getAndroidSharedIntentText(): Promise<string> {
+  const mod = getNativeModule()
+  if (!mod?.getSharedIntentText) return ''
+  try {
+    return (await mod.getSharedIntentText()) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function clearAndroidSharedIntentText(): void {
+  const mod = getNativeModule()
+  if (!mod?.clearSharedIntentText) return
+  try {
+    mod.clearSharedIntentText()
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function getAndroidClipboardText(): Promise<string> {
+  const mod = getNativeModule()
+  if (!mod?.getClipboardText) return ''
+  try {
+    return (await mod.getClipboardText()) || ''
+  } catch {
+    return ''
   }
 }

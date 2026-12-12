@@ -1,6 +1,10 @@
 package com.exitalarm.app
 
+import android.app.Activity
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -9,19 +13,54 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
 import java.util.concurrent.TimeUnit
 
 class ExitAlarmWidgetModule(private val reactContext: ReactApplicationContext) :
-  ReactContextBaseJavaModule(reactContext) {
+  ReactContextBaseJavaModule(reactContext), ActivityEventListener {
+
+  @Volatile
+  private var pendingSharedText: String? = null
+
+  init {
+    reactContext.addActivityEventListener(this)
+  }
 
   override fun getName(): String = "ExitAlarmWidget"
+
+  override fun onActivityResult(
+    activity: Activity,
+    requestCode: Int,
+    resultCode: Int,
+    data: Intent?,
+  ) {
+    // No-op
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    if (Intent.ACTION_SEND == intent.action && intent.type?.startsWith("text/") == true) {
+      val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+      if (!shared.isNullOrEmpty()) {
+        pendingSharedText = shared
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        try {
+          reactContext
+            .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+            .emit("ExitAlarmSharedText", shared)
+        } catch (_: Exception) {
+          // JS runtime may not be ready yet; JS will read pendingSharedText on mount/resume
+        }
+      }
+    }
+  }
 
   @ReactMethod
   fun updateWidget(
@@ -31,6 +70,9 @@ class ExitAlarmWidgetModule(private val reactContext: ReactApplicationContext) :
     highestRiskLevel: String,
     tokenCount: Int,
     updatedLabel: String,
+    highestRiskMint: String,
+    criticalCount: Int,
+    demoMode: Boolean,
   ) {
     val prefs = reactContext.getSharedPreferences(
       ExitAlarmWidgetProvider.PREFS_NAME,
@@ -43,9 +85,69 @@ class ExitAlarmWidgetModule(private val reactContext: ReactApplicationContext) :
       .putString(ExitAlarmWidgetProvider.KEY_RISK_LEVEL, highestRiskLevel)
       .putInt(ExitAlarmWidgetProvider.KEY_TOKEN_COUNT, tokenCount)
       .putString(ExitAlarmWidgetProvider.KEY_UPDATED_AT, updatedLabel)
+      .putString(ExitAlarmWidgetProvider.KEY_TOP_MINT, highestRiskMint)
+      .putInt(ExitAlarmWidgetProvider.KEY_CRITICAL_COUNT, criticalCount)
+      .putBoolean(ExitAlarmWidgetProvider.KEY_DEMO_MODE, demoMode)
       .apply()
 
     ExitAlarmWidgetProvider.refreshAll(reactContext)
+    ExitAlarmPanicWidgetProvider.refreshAll(reactContext)
+  }
+
+  @ReactMethod
+  fun getSharedIntentText(promise: Promise) {
+    try {
+      val pending = pendingSharedText
+      if (!pending.isNullOrEmpty()) {
+        promise.resolve(pending)
+        return
+      }
+      val intent = reactContext.currentActivity?.intent
+      if (intent != null && Intent.ACTION_SEND == intent.action) {
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+        if (!text.isNullOrEmpty()) {
+          pendingSharedText = text
+          promise.resolve(text)
+          return
+        }
+      }
+      promise.resolve("")
+    } catch (_: Exception) {
+      promise.resolve("")
+    }
+  }
+
+  @ReactMethod
+  fun clearSharedIntentText() {
+    pendingSharedText = null
+    try {
+      reactContext.currentActivity?.intent?.removeExtra(Intent.EXTRA_TEXT)
+    } catch (_: Exception) {
+      // Non-fatal
+    }
+  }
+
+  @ReactMethod
+  fun getClipboardText(promise: Promise) {
+    try {
+      val clipboard = reactContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      if (clipboard == null || !clipboard.hasPrimaryClip()) {
+        promise.resolve("")
+        return
+      }
+      val desc = clipboard.primaryClipDescription
+      val isText = desc?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true ||
+        desc?.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML) == true
+      if (!isText) {
+        promise.resolve("")
+        return
+      }
+      val item = clipboard.primaryClip?.getItemAt(0)
+      val text = item?.coerceToText(reactContext)?.toString()?.trim() ?: ""
+      promise.resolve(text)
+    } catch (_: Exception) {
+      promise.resolve("")
+    }
   }
 
   @ReactMethod
