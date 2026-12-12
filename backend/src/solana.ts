@@ -1,4 +1,4 @@
-import { type Env, USDC_MINT } from './types'
+import { type Env, type Token2022TrapReport, USDC_MINT } from './types'
 
 const TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const TOKEN_2022_PROGRAM_ID = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
@@ -165,6 +165,147 @@ export async function fetchWalletHoldings(
   }
 }
 
+export const DEFAULT_UNKNOWN_TRAP_REPORT: Token2022TrapReport = {
+  program: 'unknown',
+  permanentDelegate: null,
+  transferHookProgram: null,
+  transferFeeBps: null,
+  defaultAccountFrozen: false,
+  nonTransferable: false,
+  rpcMintAuthority: null,
+  rpcFreezeAuthority: null,
+}
+
+const MEM_MINT_TRAPS = new Map<string, { report: Token2022TrapReport; expiresAt: number }>()
+const MAX_TRAP_CACHE_ENTRIES = 250
+
+function cleanSolanaAuthority(v: unknown): string | null {
+  if (typeof v !== 'string') return null
+  const trimmed = v.trim()
+  if (trimmed.length < 32 || trimmed === '11111111111111111111111111111111') return null
+  return trimmed
+}
+
+export async function inspectMintAccountTraps(
+  env: Env,
+  mint: string,
+): Promise<Token2022TrapReport> {
+  const cached = MEM_MINT_TRAPS.get(mint)
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.report
+  }
+
+  const rpcUrls = Array.from(
+    new Set([env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com', ...FALLBACK_MAINNET_RPCS]),
+  )
+
+  try {
+    type ParsedMintAccount = {
+      value: {
+        owner?: string
+        data?: {
+          program?: string
+          parsed?: {
+            info?: {
+              mintAuthority?: string | null
+              freezeAuthority?: string | null
+              extensions?: Array<{
+                extension?: string
+                state?: Record<string, unknown>
+              }>
+            }
+          }
+        }
+      } | null
+    }
+
+    const res = await rpcCall<ParsedMintAccount>(rpcUrls, 'getAccountInfo', [
+      mint,
+      { encoding: 'jsonParsed', commitment: 'confirmed' },
+    ])
+
+    const val = res?.value
+    if (!val) return { ...DEFAULT_UNKNOWN_TRAP_REPORT }
+
+    const program: Token2022TrapReport['program'] =
+      val.owner === TOKEN_2022_PROGRAM_ID || val.data?.program === 'spl-token-2022'
+        ? 'token-2022'
+        : val.owner === TOKEN_PROGRAM_ID || val.data?.program === 'spl-token'
+          ? 'spl-token'
+          : 'unknown'
+
+    const info = val.data?.parsed?.info ?? {}
+    const extensions = Array.isArray(info.extensions) ? info.extensions : []
+
+    let permanentDelegate: string | null = null
+    let transferHookProgram: string | null = null
+    let transferFeeBps: number | null = null
+    let defaultAccountFrozen = false
+    let nonTransferable = false
+
+    for (const ext of extensions) {
+      const state = ext.state ?? {}
+      if (ext.extension === 'permanentDelegate') {
+        permanentDelegate = cleanSolanaAuthority(state.delegate)
+      } else if (ext.extension === 'transferHook') {
+        transferHookProgram = cleanSolanaAuthority(state.programId)
+      } else if (ext.extension === 'transferFeeConfig') {
+        const newer = Number(
+          (state.newerTransferFee as { transferFeeBasisPoints?: unknown } | undefined)
+            ?.transferFeeBasisPoints ?? 0,
+        )
+        const older = Number(
+          (state.olderTransferFee as { transferFeeBasisPoints?: unknown } | undefined)
+            ?.transferFeeBasisPoints ?? 0,
+        )
+        const maxBps = Math.max(Number.isFinite(newer) ? newer : 0, Number.isFinite(older) ? older : 0)
+        transferFeeBps = maxBps
+      } else if (ext.extension === 'defaultAccountState') {
+        defaultAccountFrozen = state.state === 'frozen'
+      } else if (ext.extension === 'nonTransferable') {
+        nonTransferable = true
+      }
+    }
+
+    const report: Token2022TrapReport = {
+      program,
+      permanentDelegate,
+      transferHookProgram,
+      transferFeeBps,
+      defaultAccountFrozen,
+      nonTransferable,
+      rpcMintAuthority: cleanSolanaAuthority(info.mintAuthority),
+      rpcFreezeAuthority: cleanSolanaAuthority(info.freezeAuthority),
+    }
+
+    if (report.program !== 'unknown') {
+      if (MEM_MINT_TRAPS.size >= MAX_TRAP_CACHE_ENTRIES) {
+        const oldest = MEM_MINT_TRAPS.keys().next().value
+        if (oldest !== undefined) MEM_MINT_TRAPS.delete(oldest)
+      }
+      MEM_MINT_TRAPS.set(mint, { report, expiresAt: Date.now() + 300_000 })
+    }
+
+    return report
+  } catch {
+    return { ...DEFAULT_UNKNOWN_TRAP_REPORT }
+  }
+}
+
+async function fetchLatestConfirmedSlot(env: Env): Promise<number | null> {
+  const rpcUrls = Array.from(
+    new Set([env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com', ...FALLBACK_MAINNET_RPCS]),
+  )
+  try {
+    const res = await rpcCall<{ context?: { slot?: number } }>(rpcUrls, 'getLatestBlockhash', [
+      { commitment: 'confirmed' },
+    ])
+    return typeof res?.context?.slot === 'number' ? res.context.slot : null
+  } catch {
+    return null
+  }
+}
+
 export interface JupiterQuoteResult {
   inputMint: string
   outputMint: string
@@ -176,6 +317,8 @@ export interface JupiterQuoteResult {
   routeLabels: string[]
   swapTransaction: string | null
   lastValidBlockHeight: number | null
+  minContextSlot: number | null
+  assembledAtMs: number
   dryRunOnly: boolean
   note?: string
 }
@@ -189,6 +332,7 @@ export async function fetchJupiterExitQuote(
     outputMint?: string
     slippageBps?: number
     dryRun?: boolean
+    turbo?: boolean
   },
 ): Promise<JupiterQuoteResult> {
   const base = (env.JUPITER_API_BASE || 'https://lite-api.jup.ag/swap/v1').replace(/\/+$/, '')
@@ -216,6 +360,7 @@ export async function fetchJupiterExitQuote(
     outputMint: string
     inAmount: string
     outAmount: string
+    contextSlot?: number
     priceImpactPct?: string
     routePlan?: Array<{ swapInfo?: { label?: string } }>
   }
@@ -229,21 +374,32 @@ export async function fetchJupiterExitQuote(
 
   let swapTransaction: string | null = null
   let lastValidBlockHeight: number | null = null
+  let minContextSlot: number | null =
+    typeof quoteJson.contextSlot === 'number' ? quoteJson.contextSlot : null
   let note: string | undefined
 
   if (!params.dryRun && params.owner && isValidSolanaAddress(params.owner)) {
-    const swapRes = await fetch(`${base}/swap`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      signal: AbortSignal.timeout(8000),
-      body: JSON.stringify({
-        quoteResponse: quoteJson,
-        userPublicKey: params.owner,
-        wrapAndUnwrapSol: true,
-        dynamicComputeUnitLimit: true,
-        prioritizationFeeLamports: 'auto',
+    const [swapRes, confirmedSlot] = await Promise.all([
+      fetch(`${base}/swap`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({
+          quoteResponse: quoteJson,
+          userPublicKey: params.owner,
+          wrapAndUnwrapSol: true,
+          dynamicComputeUnitLimit: true,
+          prioritizationFeeLamports: params.turbo
+            ? { priorityLevelWithMaxLamports: { maxLamports: 1_000_000, priorityLevel: 'veryHigh' } }
+            : 'auto',
+        }),
       }),
-    })
+      fetchLatestConfirmedSlot(env),
+    ])
+
+    if (confirmedSlot !== null) {
+      minContextSlot = confirmedSlot
+    }
 
     if (swapRes.ok) {
       const swapJson = (await swapRes.json()) as {
@@ -269,6 +425,8 @@ export async function fetchJupiterExitQuote(
     routeLabels,
     swapTransaction,
     lastValidBlockHeight,
+    minContextSlot,
+    assembledAtMs: Date.now(),
     dryRunOnly: Boolean(params.dryRun || !swapTransaction),
     note,
   }

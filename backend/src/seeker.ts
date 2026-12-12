@@ -187,6 +187,14 @@ export async function verifySeekerOwnership(
   }
 }
 
+export async function hasVerifiedSeekerPro(env: Env, owner: string): Promise<boolean> {
+  if (!isValidSolanaAddress(owner)) return false
+  const mem = MEM_SEEKER_VERIFIED.get(owner)
+  if (mem && mem.sgtMints.length > 0) return true
+  const kv = await safeKvGetJson<{ sgtMints?: string[] }>(env, `seeker:verified:${owner}`)
+  return Boolean(kv?.sgtMints && kv.sgtMints.length > 0)
+}
+
 export async function fetchSeekerProfile(
   env: Env,
   owner: string,

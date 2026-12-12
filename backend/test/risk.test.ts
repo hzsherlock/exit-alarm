@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { computeRiskAssessment, evaluateAlertTriggers } from '../src/risk'
+import {
+  computeExitReality,
+  computeRiskAssessment,
+  evaluateAlertTriggers,
+  uiAmountToRawAmountString,
+} from '../src/risk'
 import { DEFAULT_ALERT_RULES } from '../src/alerts'
 import { resolveDataSource } from '../src/coingecko'
 import type { Env } from '../src/types'
@@ -203,5 +208,78 @@ describe('resolveDataSource', () => {
     expect(resolved.mode).toBe('coingecko-pro')
     expect(resolved.baseUrl).toBe('https://pro-api.coingecko.com/api/v3/onchain')
     expect(resolved.headers['x-cg-pro-api-key']).toBe('CG-test-key')
+  })
+})
+
+describe('uiAmountToRawAmountString (BigInt decimal safety 0..18)', () => {
+  it('handles decimals 0, 1, 2, 5, 6, 9, and 18 without overflow or scientific notation', () => {
+    expect(uiAmountToRawAmountString(12.75, 0)).toBe('13')
+    expect(uiAmountToRawAmountString(12.75, 1)).toBe('128')
+    expect(uiAmountToRawAmountString(12.75, 2)).toBe('1275')
+    expect(uiAmountToRawAmountString(0.123456, 5)).toBe('12346')
+    expect(uiAmountToRawAmountString(12_500_000, 5)).toBe('1250000000000')
+    expect(uiAmountToRawAmountString(1000, 6)).toBe('1000000000')
+    expect(uiAmountToRawAmountString(1000, 9)).toBe('1000000000000')
+
+    const dec18 = uiAmountToRawAmountString(1000, 18)
+    expect(dec18).toBe('1000000000000000000000')
+    expect(dec18).not.toMatch(/[eE]/)
+
+    // Tiny scientific notation input
+    expect(uiAmountToRawAmountString(4.5e-7, 9)).toBe('450')
+    // Huge scientific notation input
+    expect(uiAmountToRawAmountString(1e21, 0)).toBe('1000000000000000000000')
+  })
+})
+
+describe('computeExitReality & v1.0.0 forensic risk factors', () => {
+  it('computes realistic haircut on deep vs thin constant-product pools', () => {
+    const deep = computeExitReality(12_500_000, 0.000002, 1_000_000) // $25 into $500k sell-side
+    expect(deep.spotValueUsd).toBeCloseTo(25, 4)
+    expect(deep.estRealizableUsd).toBeLessThanOrEqual(deep.spotValueUsd)
+    expect(deep.estHaircutPct).toBeLessThan(1)
+
+    const thin = computeExitReality(500, 1, 1_000) // $500 into $500 sell-side depth
+    expect(thin.spotValueUsd).toBeCloseTo(500, 4)
+    expect(thin.sellSideDepthUsd).toBeCloseTo(500, 4)
+    expect(thin.estRealizableUsd).toBeCloseTo(249.25, 2)
+    expect(thin.estHaircutPct).toBeCloseTo(50.15, 1)
+    expect(thin.bagVsDepthPct).toBeCloseTo(100, 1)
+  })
+
+  it('scores Token-2022 traps, LP deployer pull, and absorption risk', () => {
+    const res = computeRiskAssessment({
+      mintAuthorityActive: false,
+      freezeAuthorityActive: false,
+      top10HolderPct: 30,
+      liquidityUsd: 50_000,
+      poolAgeHours: 100,
+      sellBuyRatio1h: 1,
+      priceChange1hPct: 0,
+      gtScore: 40,
+      gtVerified: false,
+      isHoneypot: 'no',
+      developerHoldingPct: 0,
+      estHaircutPct: 35,
+      bagVsDepthPct: 40,
+      permanentDelegateActive: true,
+      transferHookActive: true,
+      transferFeeBps: 750,
+      deployerPulledLiquidity: true,
+      topSingleWhalePct: 32,
+    })
+
+    expect(res.score).toBe(100)
+    expect(res.level).toBe('CRITICAL')
+    expect(res.factors.map((f) => f.id)).toEqual(
+      expect.arrayContaining([
+        'exit_absorption_critical',
+        'token2022_permanent_delegate',
+        'token2022_transfer_hook',
+        'token2022_transfer_fee',
+        'lp_deployer_pull',
+        'single_whale_dominance',
+      ]),
+    )
   })
 })

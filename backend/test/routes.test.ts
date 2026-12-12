@@ -395,4 +395,354 @@ describe('Worker HTTP routes', () => {
     expect(popcat?.decimals).toBe(9)
     expect(popcat?.rawBalance).toBe('1000000000000') // 1000 * 10^9
   })
+
+  it('serves /.well-known/assetlinks.json with normalized uppercase colon-separated SHA-256', async () => {
+    const emptyRes = await worker.fetch(
+      new Request('https://exit-alarm.test/.well-known/assetlinks.json'),
+      makeEnv({ ANDROID_CERT_SHA256: '' }),
+    )
+    expect(emptyRes.status).toBe(200)
+    expect(await emptyRes.json()).toEqual([])
+
+    const rawHex = 'aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233'
+    const res = await worker.fetch(
+      new Request('https://exit-alarm.test/.well-known/assetlinks.json'),
+      makeEnv({ ANDROID_PACKAGE_NAME: 'com.exitalarm.app', ANDROID_CERT_SHA256: rawHex }),
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as Array<{
+      target: { package_name: string; sha256_cert_fingerprints: string[] }
+    }>
+    expect(body).toHaveLength(1)
+    expect(body[0].target.package_name).toBe('com.exitalarm.app')
+    expect(body[0].target.sha256_cert_fingerprints[0]).toBe(
+      'AA:11:BB:22:CC:33:DD:44:EE:55:FF:66:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33',
+    )
+  })
+
+  it('serves valid PNG bytes on GET /icon.png and headers on HEAD /icon.png', async () => {
+    const env = makeEnv()
+    const getRes = await worker.fetch(new Request('https://exit-alarm.test/icon.png'), env)
+    expect(getRes.status).toBe(200)
+    expect(getRes.headers.get('content-type')).toBe('image/png')
+    const bytes = new Uint8Array(await getRes.arrayBuffer())
+    expect(bytes.byteLength).toBe(1129)
+    expect(Array.from(bytes.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10])
+
+    const headRes = await worker.fetch(
+      new Request('https://exit-alarm.test/icon.png', { method: 'HEAD' }),
+      env,
+    )
+    expect(headRes.status).toBe(200)
+    expect(headRes.headers.get('content-type')).toBe('image/png')
+  })
+
+  it('enforces read-only demo-watchlist and Seeker Pro watchedMints limits on POST /register', async () => {
+    const env = makeEnv()
+    const putSpy = vi.spyOn(env.ALARM_KV!, 'put')
+
+    const demoRes = await worker.fetch(
+      new Request('https://exit-alarm.test/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner: 'demo-watchlist', rules: { maxRiskScore: 50 } }),
+      }),
+      env,
+    )
+    expect(demoRes.status).toBe(200)
+    const demoBody = (await demoRes.json()) as { ok: boolean; readOnlyDemo: boolean }
+    expect(demoBody.ok).toBe(true)
+    expect(demoBody.readOnlyDemo).toBe(true)
+    expect(putSpy).not.toHaveBeenCalled()
+
+    const stdOwner = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    const manyMints = [
+      'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+      'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm',
+      'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+      '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr',
+      'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      'So11111111111111111111111111111111111111112',
+      'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3',
+    ]
+
+    const stdRes = await worker.fetch(
+      new Request('https://exit-alarm.test/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner: stdOwner, rules: { watchedMints: manyMints } }),
+      }),
+      env,
+    )
+    expect(stdRes.status).toBe(200)
+    const stdBody = (await stdRes.json()) as {
+      isSeekerPro: boolean
+      maxWatchedMints: number
+      registration: { rules: { watchedMints: string[] } }
+    }
+    expect(stdBody.isSeekerPro).toBe(false)
+    expect(stdBody.maxWatchedMints).toBe(5)
+    expect(stdBody.registration.rules.watchedMints).toHaveLength(5)
+
+    const proOwner = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm'
+    await env.ALARM_KV!.put(
+      `seeker:verified:${proOwner}`,
+      JSON.stringify({ sgtMints: ['SgtMint11111111111111111111111111111111111'], verifiedAt: new Date().toISOString() }),
+    )
+    const proRes = await worker.fetch(
+      new Request('https://exit-alarm.test/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner: proOwner, rules: { watchedMints: manyMints } }),
+      }),
+      env,
+    )
+    expect(proRes.status).toBe(200)
+    const proBody = (await proRes.json()) as {
+      isSeekerPro: boolean
+      maxWatchedMints: number
+      registration: { rules: { watchedMints: string[] } }
+    }
+    expect(proBody.isSeekerPro).toBe(true)
+    expect(proBody.maxWatchedMints).toBe(30)
+    expect(proBody.registration.rules.watchedMints).toHaveLength(7)
+  })
+
+  it('deduplicates watched mints across multiple owners in runScheduledMonitor', async () => {
+    const env = makeEnv()
+    const mintA = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    const mintB = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm'
+    const owners = [
+      'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+      '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr',
+      'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3',
+    ]
+
+    for (const owner of owners) {
+      await worker.fetch(
+        new Request('https://exit-alarm.test/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ owner, rules: { enabled: true, watchedMints: [mintA, mintB] } }),
+        }),
+        env,
+      )
+    }
+
+    let multiCalls = 0
+    const infoCallsByMint = new Map<string, number>()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/tokens/multi/')) {
+        multiCalls += 1
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: `solana_${mintA}`,
+                attributes: { address: mintA, name: 'Bonk', symbol: 'BONK', decimals: 5, price_usd: '0.000002', total_reserve_in_usd: '250000' },
+                relationships: { top_pools: { data: [] } },
+              },
+              {
+                id: `solana_${mintB}`,
+                attributes: { address: mintB, name: 'Wif', symbol: 'WIF', decimals: 6, price_usd: '0.5', total_reserve_in_usd: '400000' },
+                relationships: { top_pools: { data: [] } },
+              },
+            ],
+            included: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/info')) {
+        const match = /\/tokens\/([^/]+)\/info/.exec(url)
+        const m = match?.[1] ?? url
+        infoCallsByMint.set(m, (infoCallsByMint.get(m) ?? 0) + 1)
+        return new Response(JSON.stringify({ data: { attributes: { mint_authority: 'no', freeze_authority: 'no' } } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 })
+    })
+
+    const stats = await runScheduledMonitor(env)
+    expect(stats.checkedOwners).toBeGreaterThanOrEqual(3)
+    expect(stats.checkedMints).toBeGreaterThanOrEqual(6)
+    expect(multiCalls).toBe(1)
+    expect(infoCallsByMint.get(mintA)).toBe(1)
+    expect(infoCallsByMint.get(mintB)).toBe(1)
+    expect(Math.max(...infoCallsByMint.values())).toBe(1)
+    expect(multiCalls + infoCallsByMint.size).toBeLessThan(15)
+  })
+
+  it('enriches GET /token/:mint with CoinGecko Pro liquidity_events, top_holders, and Token-2022 traps (and handles 400 DEX fallback)', async () => {
+    const proEnv = makeEnv({ COINGECKO_API_KEY: 'CG-pro-test-key' })
+    const mint = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo'
+    const pool = 'G9YxfMcZQiW7EmsU1Asxuomcm5iQrBDKpbozuTM2iwne'
+    const devAddr = '8wUyLahcTw85GWGxsXWNgPF7DEbMPH45zpkjJnxPYrNP'
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/tokens/multi/')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: `solana_${mint}`,
+                attributes: {
+                  address: mint,
+                  name: 'TrapToken',
+                  symbol: 'TRAP',
+                  decimals: 6,
+                  price_usd: '0.01',
+                  total_reserve_in_usd: '40000',
+                },
+                relationships: { top_pools: { data: [{ id: `solana_${pool}` }] } },
+              },
+            ],
+            included: [
+              {
+                id: `solana_${pool}`,
+                type: 'pool',
+                attributes: { address: pool, name: 'TRAP / SOL', reserve_in_usd: '40000', base_token_price_usd: '0.01' },
+                relationships: { dex: { data: { id: 'pumpswap' } } },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/info')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              attributes: {
+                address: mint,
+                symbol: 'TRAP',
+                mint_authority: 'no',
+                freeze_authority: 'no',
+                developer_address: devAddr,
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/liquidity_events')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                attributes: {
+                  tx_hash: 'txRemove123456789',
+                  tx_from_address: devAddr,
+                  block_timestamp: new Date().toISOString(),
+                  kind: 'remove',
+                  volume_in_usd: '12500.50',
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/top_holders')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              attributes: {
+                holders: [{ rank: 1, address: devAddr, percentage: '34.5' }],
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('solana')) {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              value: {
+                owner: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
+                data: {
+                  program: 'spl-token-2022',
+                  parsed: {
+                    info: {
+                      mintAuthority: null,
+                      freezeAuthority: null,
+                      extensions: [
+                        { extension: 'permanentDelegate', state: { delegate: devAddr } },
+                        { extension: 'transferFeeConfig', state: { newerTransferFee: { transferFeeBasisPoints: 500 } } },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 })
+    })
+
+    const res = await worker.fetch(new Request(`https://exit-alarm.test/token/${mint}`), proEnv)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      liquidityEvents: { supported: boolean; removals24hCount: number; removed24hUsd: number; deployerPulledLiquidity: boolean }
+      token2022: { program: string; permanentDelegate: string | null; transferFeeBps: number | null }
+      topSingleWhalePct: number | null
+    }
+    expect(body.liquidityEvents.supported).toBe(true)
+    expect(body.liquidityEvents.removals24hCount).toBe(1)
+    expect(body.liquidityEvents.removed24hUsd).toBeCloseTo(12500.5, 1)
+    expect(body.liquidityEvents.deployerPulledLiquidity).toBe(true)
+    expect(body.token2022.program).toBe('token-2022')
+    expect(body.token2022.permanentDelegate).toBe(devAddr)
+    expect(body.token2022.transferFeeBps).toBe(500)
+    expect(body.topSingleWhalePct).toBeCloseTo(34.5, 1)
+
+    // Now test HTTP 400 from /liquidity_events on unsupported DEX (must not fail /token/:mint)
+    const proEnv2 = makeEnv({ COINGECKO_API_KEY: 'CG-pro-test-key' })
+    const mint2 = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'
+    const pool2 = 'RaydiumPool11111111111111111111111111111111'
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/tokens/multi/')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: `solana_${mint2}`,
+                attributes: { address: mint2, name: 'Jup', symbol: 'JUP', decimals: 6, price_usd: '1.0', total_reserve_in_usd: '500000' },
+                relationships: { top_pools: { data: [{ id: `solana_${pool2}` }] } },
+              },
+            ],
+            included: [
+              {
+                id: `solana_${pool2}`,
+                type: 'pool',
+                attributes: { address: pool2, name: 'JUP / USDC', reserve_in_usd: '500000', base_token_price_usd: '1.0' },
+                relationships: { dex: { data: { id: 'raydium-clmm' } } },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/liquidity_events')) {
+        return new Response(JSON.stringify({ error: 'unsupported dex' }), { status: 400 })
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 })
+    })
+
+    const res2 = await worker.fetch(new Request(`https://exit-alarm.test/token/${mint2}`), proEnv2)
+    expect(res2.status).toBe(200)
+    const body2 = (await res2.json()) as { liquidityEvents: { supported: boolean; coverageNote: string } }
+    expect(body2.liquidityEvents.supported).toBe(false)
+    expect(body2.liquidityEvents.coverageNote).toContain('raydium-clmm')
+  })
 })

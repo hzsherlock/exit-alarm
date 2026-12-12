@@ -1,4 +1,4 @@
-import type { Env, OhlcvCandle, PoolSummary, RecentTrade } from './types'
+import type { Env, LiquidityRemovalSummary, OhlcvCandle, PoolSummary, RecentTrade } from './types'
 
 export interface OnchainTokenData {
   mint: string
@@ -207,6 +207,7 @@ async function fetchJsonWithCache<T>(
   env: Env,
   path: string,
   cacheTtlSec: number,
+  options?: { nullOnStatuses?: number[] },
 ): Promise<T | null> {
   const source = resolveDataSource(env)
   const cacheKey = `cg:${source.mode}:${path}`
@@ -253,6 +254,7 @@ async function fetchJsonWithCache<T>(
       }
 
       if (res.status === 404) return null
+      if (options?.nullOnStatuses?.includes(res.status)) return null
 
       if ((res.status === 429 || res.status === 503 || res.status === 504) && attempt === 0) {
         const retryAfterSec = Number(res.headers.get('retry-after') ?? 1)
@@ -613,5 +615,130 @@ export async function fetchFreshHighRiskMints(
     }))
   } catch {
     return []
+  }
+}
+
+export async function fetchPoolLiquidityEvents(
+  env: Env,
+  poolAddress: string,
+  options?: { dex?: string | null; developerAddress?: string | null },
+): Promise<LiquidityRemovalSummary> {
+  const source = resolveDataSource(env)
+  if (!poolAddress) {
+    return {
+      supported: false,
+      coverageNote: 'No active DEX pool available for LP event inspection',
+      removals24hCount: 0,
+      removed24hUsd: 0,
+      deployerPulledLiquidity: false,
+      latestRemovalTx: null,
+      latestRemovalAt: null,
+      latestRemovalSender: null,
+    }
+  }
+  if (source.mode !== 'coingecko-pro') {
+    return {
+      supported: false,
+      coverageNote: 'LP event history requires CoinGecko Pro API (keyless fallback active)',
+      removals24hCount: 0,
+      removed24hUsd: 0,
+      deployerPulledLiquidity: false,
+      latestRemovalTx: null,
+      latestRemovalAt: null,
+      latestRemovalSender: null,
+    }
+  }
+
+  const payload = await fetchJsonWithCache<{
+    data?: Array<{
+      attributes?: {
+        tx_hash?: string | null
+        tx_from_address?: string | null
+        block_timestamp?: string | null
+        kind?: string | null
+        volume_in_usd?: string | null
+      }
+    }>
+  }>(
+    env,
+    `/networks/solana/pools/${poolAddress}/liquidity_events?kind=remove&per_page=20`,
+    60,
+    { nullOnStatuses: [400, 401, 403, 404, 422] },
+  ).catch(() => null)
+
+  if (!payload || !Array.isArray(payload.data)) {
+    const dexSuffix = options?.dex ? ` (${options.dex})` : ''
+    return {
+      supported: false,
+      coverageNote: `LP event history not indexed for this DEX${dexSuffix} — CoinGecko indexes PumpSwap & Meteora DAMM v2`,
+      removals24hCount: 0,
+      removed24hUsd: 0,
+      deployerPulledLiquidity: false,
+      latestRemovalTx: null,
+      latestRemovalAt: null,
+      latestRemovalSender: null,
+    }
+  }
+
+  const cutoffMs = Date.now() - 86_400_000
+  const removals24h = payload.data.filter((item) => {
+    const attr = item.attributes
+    if (!attr || (attr.kind && attr.kind !== 'remove')) return false
+    if (!attr.block_timestamp) return true
+    const ts = Date.parse(attr.block_timestamp)
+    return !Number.isFinite(ts) || ts >= cutoffMs
+  })
+
+  const removed24hUsd = removals24h.reduce(
+    (sum, item) => sum + (toNum(item.attributes?.volume_in_usd) ?? 0),
+    0,
+  )
+  const devAddr = options?.developerAddress?.trim() || null
+  const deployerPulledLiquidity = Boolean(
+    devAddr && removals24h.some((item) => item.attributes?.tx_from_address === devAddr),
+  )
+  const latest = removals24h[0]?.attributes ?? null
+
+  return {
+    supported: true,
+    coverageNote:
+      removals24h.length > 0
+        ? 'Indexed CoinGecko Pro LP withdrawal events (last 24h)'
+        : 'Indexed DEX pool — 0 LP withdrawals recorded in the last 24h',
+    removals24hCount: removals24h.length,
+    removed24hUsd,
+    deployerPulledLiquidity,
+    latestRemovalTx: latest?.tx_hash ?? null,
+    latestRemovalAt: latest?.block_timestamp ?? null,
+    latestRemovalSender: latest?.tx_from_address ?? null,
+  }
+}
+
+export async function fetchTokenTopHolders(
+  env: Env,
+  mint: string,
+): Promise<{ topSingleWhalePct: number | null; topHolderAddress: string | null } | null> {
+  const source = resolveDataSource(env)
+  if (source.mode !== 'coingecko-pro' || !mint) return null
+
+  const payload = await fetchJsonWithCache<{
+    data?: {
+      attributes?: {
+        holders?: Array<{
+          rank?: number
+          address?: string | null
+          percentage?: string | number | null
+        }>
+      }
+    }
+  }>(env, `/networks/solana/tokens/${mint}/top_holders`, 300, {
+    nullOnStatuses: [400, 401, 403, 404, 422],
+  }).catch(() => null)
+
+  const top = payload?.data?.attributes?.holders?.[0]
+  if (!top) return null
+  return {
+    topSingleWhalePct: toNum(top.percentage),
+    topHolderAddress: top.address ?? null,
   }
 }

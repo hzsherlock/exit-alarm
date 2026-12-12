@@ -2,6 +2,7 @@ import {
   type AlertEvent,
   type AlertRules,
   ATTRIBUTION_TEXT,
+  type ExitRealityEstimate,
   type RiskAssessment,
   type RiskFactor,
   type RiskLevel,
@@ -38,6 +39,100 @@ export function formatAlertUsdPrice(price: number): string {
   }
 
   return `$0.0${toSubscript(zeroCount)}${sigDigits}`
+}
+
+export function expandScientificString(input: string): string {
+  const trimmed = input.trim()
+  const m = /^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(trimmed)
+  if (!m) return trimmed
+  const intPart = m[1]
+  const fracPart = m[2] ?? ''
+  const exp = Number(m[3])
+  if (!Number.isFinite(exp)) return '0'
+  const digits = intPart + fracPart
+  const decimalPos = intPart.length + exp
+  if (decimalPos <= 0) {
+    return '0.' + '0'.repeat(-decimalPos) + digits
+  }
+  if (decimalPos >= digits.length) {
+    return digits + '0'.repeat(decimalPos - digits.length)
+  }
+  return digits.slice(0, decimalPos) + '.' + digits.slice(decimalPos)
+}
+
+export function uiAmountToRawAmountString(uiAmount: number | string, decimals: number): string {
+  const safeDecimals = Math.max(0, Math.min(18, Math.trunc(Number.isFinite(decimals) ? decimals : 0)))
+  let str: string
+  if (typeof uiAmount === 'number') {
+    if (!Number.isFinite(uiAmount) || uiAmount <= 0) return '0'
+    str = expandScientificString(uiAmount.toString())
+  } else {
+    str = String(uiAmount).trim()
+    if (!str || str.startsWith('-')) return '0'
+    str = expandScientificString(str)
+  }
+
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(str)
+  if (!match) return '0'
+
+  const wholePart = match[1]
+  const fracPart = match[2] ?? ''
+  const paddedFrac = (fracPart + '0'.repeat(safeDecimals)).slice(0, safeDecimals)
+  const combined = (wholePart + paddedFrac).replace(/^0+/, '') || '0'
+  const roundDigit = fracPart.length > safeDecimals ? fracPart[safeDecimals] : '0'
+  let raw = BigInt(combined)
+  if (roundDigit >= '5') {
+    raw += 1n
+  }
+  return raw.toString()
+}
+
+export function computeExitReality(
+  uiBalance: number,
+  priceUsd: number,
+  poolReserveUsd: number,
+): ExitRealityEstimate {
+  const rawSpot = uiBalance * priceUsd
+  const spotValueUsd = Number.isFinite(rawSpot) && uiBalance > 0 && priceUsd > 0 ? rawSpot : 0
+  const sellSideDepthUsd =
+    Number.isFinite(poolReserveUsd) && poolReserveUsd > 0 ? poolReserveUsd / 2 : 0
+
+  if (spotValueUsd <= 0) {
+    return {
+      spotValueUsd: 0,
+      sellSideDepthUsd,
+      estRealizableUsd: 0,
+      estHaircutPct: 0,
+      bagVsDepthPct: 0,
+    }
+  }
+  if (sellSideDepthUsd <= 0) {
+    return {
+      spotValueUsd,
+      sellSideDepthUsd: 0,
+      estRealizableUsd: 0,
+      estHaircutPct: 100,
+      bagVsDepthPct: 100,
+    }
+  }
+
+  const estRealizableUsd = Math.min(
+    spotValueUsd,
+    Math.max(0, ((sellSideDepthUsd * spotValueUsd) / (sellSideDepthUsd + spotValueUsd)) * 0.997),
+  )
+  const estHaircutPct = Math.min(
+    100,
+    Math.max(0, ((spotValueUsd - estRealizableUsd) / spotValueUsd) * 100),
+  )
+  const bagVsDepthPct = (spotValueUsd / Math.max(sellSideDepthUsd, 1)) * 100
+
+  return {
+    spotValueUsd,
+    sellSideDepthUsd,
+    estRealizableUsd,
+    estHaircutPct,
+    bagVsDepthPct,
+  }
 }
 
 export function scoreToRiskLevel(score: number): RiskLevel {
@@ -276,6 +371,147 @@ export function computeRiskAssessment(metrics: RiskMetrics): RiskAssessment {
       points: 25,
       severity: 'danger',
       explanation: 'Onchain security telemetry flagged this token as a potential honeypot.',
+    })
+  }
+
+  if ((metrics.estHaircutPct ?? 0) >= 25 || (metrics.bagVsDepthPct ?? 0) >= 25) {
+    rawScore += 20
+    factors.push({
+      id: 'exit_absorption_critical',
+      label: `Severe exit haircut (-${(metrics.estHaircutPct ?? 25).toFixed(1)}% vs spot)`,
+      points: 20,
+      severity: 'danger',
+      explanation:
+        'Your position is large relative to sell-side pool depth; exiting now incurs severe AMM price impact.',
+    })
+  } else if ((metrics.estHaircutPct ?? 0) >= 10 || (metrics.bagVsDepthPct ?? 0) >= 10) {
+    rawScore += 10
+    factors.push({
+      id: 'exit_absorption_warning',
+      label: `Elevated exit slippage (-${(metrics.estHaircutPct ?? 10).toFixed(1)}% haircut)`,
+      points: 10,
+      severity: 'warning',
+      explanation:
+        'Exiting your full bag into current pool depth will incur double-digit slippage.',
+    })
+  }
+
+  if (metrics.nonTransferable === true) {
+    rawScore += 35
+    factors.push({
+      id: 'token2022_non_transferable',
+      label: 'Token-2022 Non-Transferable trap',
+      points: 35,
+      severity: 'danger',
+      explanation: 'Soulbound/non-transferable extension prevents selling or transferring tokens.',
+    })
+  }
+
+  if (metrics.defaultAccountFrozen === true) {
+    rawScore += 30
+    factors.push({
+      id: 'token2022_default_frozen',
+      label: 'Token-2022 Default Account Frozen trap',
+      points: 30,
+      severity: 'danger',
+      explanation: 'New token accounts initialize frozen by default, blocking DEX exits.',
+    })
+  }
+
+  if (metrics.permanentDelegateActive === true) {
+    if (isEstablishedVerified) {
+      rawScore += 10
+      factors.push({
+        id: 'token2022_permanent_delegate',
+        label: 'Regulated Token-2022 Permanent Delegate active',
+        points: 10,
+        severity: 'warning',
+        explanation: 'Issuer retains Token-2022 permanent delegate authority.',
+      })
+    } else {
+      rawScore += 30
+      factors.push({
+        id: 'token2022_permanent_delegate',
+        label: 'Token-2022 Permanent Delegate active (seizure authority)',
+        points: 30,
+        severity: 'danger',
+        explanation:
+          'Permanent delegate can transfer or burn tokens from any holder wallet without approval.',
+      })
+    }
+  }
+
+  if (metrics.transferHookActive === true) {
+    rawScore += 20
+    factors.push({
+      id: 'token2022_transfer_hook',
+      label: 'Token-2022 custom Transfer Hook attached',
+      points: 20,
+      severity: 'danger',
+      explanation:
+        'Arbitrary program executes on every transfer and can selectively block DEX sells.',
+    })
+  }
+
+  if (typeof metrics.transferFeeBps === 'number' && metrics.transferFeeBps > 0) {
+    if (metrics.transferFeeBps >= 500) {
+      rawScore += 20
+      factors.push({
+        id: 'token2022_transfer_fee',
+        label: `High Token-2022 transfer tax (${(metrics.transferFeeBps / 100).toFixed(2)}%)`,
+        points: 20,
+        severity: 'danger',
+        explanation: 'Protocol-enforced Token-2022 transfer fee taxes every sell.',
+      })
+    } else {
+      rawScore += 8
+      factors.push({
+        id: 'token2022_transfer_fee',
+        label: `Token-2022 transfer fee (${(metrics.transferFeeBps / 100).toFixed(2)}%)`,
+        points: 8,
+        severity: 'warning',
+        explanation: 'Token-2022 transfer fee applies to transfers and DEX swaps.',
+      })
+    }
+  }
+
+  if (metrics.deployerPulledLiquidity === true) {
+    rawScore += 30
+    factors.push({
+      id: 'lp_deployer_pull',
+      label: 'Deployer pulled DEX liquidity (24h)',
+      points: 30,
+      severity: 'danger',
+      explanation:
+        'CoinGecko onchain LP events confirm the token creator removed pool liquidity in the last 24 hours.',
+    })
+  } else if (
+    (metrics.lpRemovals24hCount ?? 0) > 0 &&
+    (metrics.lpRemoved24hUsd ?? 0) >= Math.max(1_000, (metrics.liquidityUsd ?? 0) * 0.15)
+  ) {
+    rawScore += 20
+    factors.push({
+      id: 'lp_removal_spike',
+      label: `Active 24h LP withdrawals ($${Math.round(metrics.lpRemoved24hUsd ?? 0).toLocaleString('en-US')} pulled)`,
+      points: 20,
+      severity: 'danger',
+      explanation:
+        'Significant liquidity was withdrawn from the primary DEX pool over the past 24 hours.',
+    })
+  }
+
+  if (
+    !isEstablishedVerified &&
+    typeof metrics.topSingleWhalePct === 'number' &&
+    metrics.topSingleWhalePct >= 25
+  ) {
+    rawScore += 15
+    factors.push({
+      id: 'single_whale_dominance',
+      label: `Single whale holds ${metrics.topSingleWhalePct.toFixed(1)}% of supply`,
+      points: 15,
+      severity: 'danger',
+      explanation: 'One wallet controls at least a quarter of total token supply.',
     })
   }
 

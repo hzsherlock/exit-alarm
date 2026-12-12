@@ -36,6 +36,8 @@ export interface Env {
   JUPITER_API_BASE: string
   SIWS_DOMAIN: string
   SIWS_URI: string
+  ANDROID_PACKAGE_NAME?: string
+  ANDROID_CERT_SHA256?: string
 }
 
 export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
@@ -62,6 +64,47 @@ export interface RiskMetrics {
   gtVerified?: boolean | null
   isHoneypot: string | null
   developerHoldingPct: number | null
+  bagVsDepthPct?: number | null
+  estHaircutPct?: number | null
+  lpRemoved24hUsd?: number | null
+  lpRemovals24hCount?: number | null
+  deployerPulledLiquidity?: boolean | null
+  permanentDelegateActive?: boolean | null
+  transferHookActive?: boolean | null
+  transferFeeBps?: number | null
+  defaultAccountFrozen?: boolean | null
+  nonTransferable?: boolean | null
+  topSingleWhalePct?: number | null
+}
+
+export interface ExitRealityEstimate {
+  spotValueUsd: number
+  sellSideDepthUsd: number
+  estRealizableUsd: number
+  estHaircutPct: number
+  bagVsDepthPct: number
+}
+
+export interface LiquidityRemovalSummary {
+  supported: boolean
+  coverageNote: string
+  removals24hCount: number
+  removed24hUsd: number
+  deployerPulledLiquidity: boolean
+  latestRemovalTx: string | null
+  latestRemovalAt: string | null
+  latestRemovalSender?: string | null
+}
+
+export interface Token2022TrapReport {
+  program: 'spl-token' | 'token-2022' | 'unknown'
+  permanentDelegate: string | null
+  transferHookProgram: string | null
+  transferFeeBps: number | null
+  defaultAccountFrozen: boolean
+  nonTransferable: boolean
+  rpcMintAuthority: string | null
+  rpcFreezeAuthority: string | null
 }
 
 export interface RiskAssessment {
@@ -104,6 +147,7 @@ export interface TokenHolding {
   volume24hUsd: number
   topPoolAddress: string | null
   programType: 'spl-token' | 'token-2022' | 'demo-watchlist'
+  exitReality: ExitRealityEstimate
   risk: RiskAssessment
 }
 
@@ -114,6 +158,8 @@ export interface PortfolioResponse {
   solBalance: number
   solPriceUsd: number
   totalUsdValue: number
+  totalRealizableUsd: number
+  criticalCount: number
   highestRiskScore: number
   highestRiskMint: string | null
   tokens: TokenHolding[]
@@ -169,6 +215,9 @@ export interface TokenDetailResponse {
     developerHoldingPct: number | null
   }
   risk: RiskAssessment
+  liquidityEvents: LiquidityRemovalSummary
+  token2022: Token2022TrapReport
+  topSingleWhalePct: number | null
   topPools: PoolSummary[]
   ohlcv: OhlcvCandle[]
   recentTrades: RecentTrade[]

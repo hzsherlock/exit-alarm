@@ -149,15 +149,89 @@ export async function runScheduledMonitor(env: Env): Promise<{
   let checkedMints = 0
   let triggeredAlerts = 0
 
+  const activeRegs: Array<{ reg: DeviceRegistration; mints: string[] }> = []
+  const allMintsSet = new Set<string>()
+
   for (const owner of owners) {
     try {
       const reg = await getDeviceRegistration(env, owner)
       if (!reg || !reg.rules.enabled) continue
 
-      const mints = (reg.rules.watchedMints ?? []).filter(Boolean)
+      const mints = Array.from(new Set((reg.rules.watchedMints ?? []).filter(Boolean)))
       if (mints.length === 0) continue
 
-      const marketMap = await fetchTokensMultiWithPools(env, mints)
+      activeRegs.push({ reg, mints })
+      for (const mint of mints) {
+        allMintsSet.add(mint)
+      }
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'cron_reg_load_error', owner, error: String(err) }))
+    }
+  }
+
+  const uniqueMints = Array.from(allMintsSet)
+  if (uniqueMints.length === 0) {
+    return { checkedOwners: owners.length, checkedMints: 0, triggeredAlerts: 0 }
+  }
+
+  // Deduplicated fetch across all registered wallets (<15 external subrequests)
+  const marketMap = await fetchTokensMultiWithPools(env, uniqueMints)
+  const infoEntries = await Promise.all(
+    uniqueMints.slice(0, 12).map(async (mint) => {
+      const info = await fetchTokenInfo(env, mint).catch(() => null)
+      return [mint, info] as const
+    }),
+  )
+  const infoMap = new Map(infoEntries)
+
+  const mintTelemetryMap = new Map<
+    string,
+    { snapshot: TokenSnapshot; priceChange1hPct: number | null }
+  >()
+  const capturedAt = new Date().toISOString()
+
+  for (const mint of uniqueMints) {
+    const token = marketMap.get(mint)
+    if (!token) continue
+
+    const topPool = token.topPools[0] ?? null
+    const info = infoMap.get(mint) ?? null
+    const sellBuyRatio1h =
+      topPool && topPool.buys1h > 0 ? topPool.sells1h / topPool.buys1h : null
+
+    const risk = computeRiskAssessment({
+      mintAuthorityActive: info ? info.mintAuthority === 'yes' : null,
+      freezeAuthorityActive: info ? info.freezeAuthority === 'yes' : null,
+      top10HolderPct: info?.top10Pct ?? null,
+      liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
+      poolAgeHours: topPool?.poolAgeHours ?? null,
+      sellBuyRatio1h,
+      buys1h: topPool?.buys1h ?? null,
+      sells1h: topPool?.sells1h ?? null,
+      priceChange1hPct: topPool?.priceChange1hPct ?? null,
+      gtScore: info?.gtScore ?? null,
+      gtVerified: info ? info.gtVerified : null,
+      isHoneypot: info?.isHoneypot ?? null,
+      developerHoldingPct: info?.developerHoldingPct ?? null,
+    })
+
+    mintTelemetryMap.set(mint, {
+      snapshot: {
+        mint,
+        symbol: token.symbol,
+        priceUsd: token.priceUsd,
+        liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
+        top10HolderPct: info?.top10Pct ?? null,
+        riskScore: risk.score,
+        capturedAt,
+      },
+      priceChange1hPct: topPool?.priceChange1hPct ?? null,
+    })
+  }
+
+  for (const { reg, mints } of activeRegs) {
+    const owner = reg.owner
+    try {
       const prevSnapshots =
         (await safeKvGetJson<Record<string, TokenSnapshot>>(env, `snapshots:${owner}`)) ??
         MEM_SNAPSHOTS.get(owner) ??
@@ -167,47 +241,17 @@ export async function runScheduledMonitor(env: Env): Promise<{
       let shouldPersistSnapshots = false
 
       for (const mint of mints) {
-        const token = marketMap.get(mint)
-        if (!token) continue
+        const telemetry = mintTelemetryMap.get(mint)
+        if (!telemetry) continue
         checkedMints += 1
 
-        const topPool = token.topPools[0] ?? null
-        const info = await fetchTokenInfo(env, mint).catch(() => null)
-        const sellBuyRatio1h =
-          topPool && topPool.buys1h > 0 ? topPool.sells1h / topPool.buys1h : null
-
-        const risk = computeRiskAssessment({
-          mintAuthorityActive: info ? info.mintAuthority === 'yes' : null,
-          freezeAuthorityActive: info ? info.freezeAuthority === 'yes' : null,
-          top10HolderPct: info?.top10Pct ?? null,
-          liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
-          poolAgeHours: topPool?.poolAgeHours ?? null,
-          sellBuyRatio1h,
-          buys1h: topPool?.buys1h ?? null,
-          sells1h: topPool?.sells1h ?? null,
-          priceChange1hPct: topPool?.priceChange1hPct ?? null,
-          gtScore: info?.gtScore ?? null,
-          gtVerified: info ? info.gtVerified : null,
-          isHoneypot: info?.isHoneypot ?? null,
-          developerHoldingPct: info?.developerHoldingPct ?? null,
-        })
-
-        const currentSnapshot: TokenSnapshot = {
-          mint,
-          symbol: token.symbol,
-          priceUsd: token.priceUsd,
-          liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
-          top10HolderPct: info?.top10Pct ?? null,
-          riskScore: risk.score,
-          capturedAt: new Date().toISOString(),
-        }
-
+        const currentSnapshot = telemetry.snapshot
         const prevSnap = prevSnapshots[mint]
         const alertEvent = evaluateAlertTriggers({
           owner,
           previous: prevSnap ?? null,
           current: currentSnapshot,
-          priceChange1hPct: topPool?.priceChange1hPct ?? null,
+          priceChange1hPct: telemetry.priceChange1hPct,
           rules: reg.rules,
         })
 

@@ -11,16 +11,30 @@ import {
 } from './alerts'
 import {
   fetchFreshHighRiskMints,
+  fetchPoolLiquidityEvents,
   fetchPoolOhlcv,
   fetchPoolTrades,
   fetchSolanaRadarPools,
   fetchTokenInfo,
   fetchTokensMultiWithPools,
+  fetchTokenTopHolders,
   resolveDataSource,
 } from './coingecko'
-import { computeRiskAssessment } from './risk'
-import { fetchSeekerProfile, issueSiwsNonce, verifySeekerOwnership } from './seeker'
-import { fetchJupiterExitQuote, fetchWalletHoldings, isValidSolanaAddress } from './solana'
+import { getIconPngBytes } from './icon'
+import { computeExitReality, computeRiskAssessment, uiAmountToRawAmountString } from './risk'
+import {
+  fetchSeekerProfile,
+  hasVerifiedSeekerPro,
+  issueSiwsNonce,
+  verifySeekerOwnership,
+} from './seeker'
+import {
+  DEFAULT_UNKNOWN_TRAP_REPORT,
+  fetchJupiterExitQuote,
+  fetchWalletHoldings,
+  inspectMintAccountTraps,
+  isValidSolanaAddress,
+} from './solana'
 import {
   type AlertRules,
   ATTRIBUTION_TEXT,
@@ -42,6 +56,55 @@ app.use(
     allowHeaders: ['Content-Type', 'Authorization'],
   }),
 )
+
+export function normalizeCertSha256(raw: string | undefined): string | null {
+  const trimmed = (raw ?? '').trim().toUpperCase()
+  if (!trimmed) return null
+  if (/^[0-9A-F]{64}$/.test(trimmed)) {
+    return trimmed.match(/.{2}/g)!.join(':')
+  }
+  if (/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(trimmed)) {
+    return trimmed
+  }
+  return null
+}
+
+app.get('/.well-known/assetlinks.json', (c) => {
+  const pkg = (c.env.ANDROID_PACKAGE_NAME || 'com.exitalarm.app').trim()
+  const sha256 = normalizeCertSha256(c.env.ANDROID_CERT_SHA256)
+  if (!sha256) {
+    return c.json([], 200, { 'Cache-Control': 'no-store' })
+  }
+  return c.json(
+    [
+      {
+        relation: [
+          'delegate_permission/common.handle_all_urls',
+          'delegate_permission/common.use_as_origin',
+        ],
+        target: {
+          namespace: 'android_app',
+          package_name: pkg,
+          sha256_cert_fingerprints: [sha256],
+        },
+      },
+    ],
+    200,
+    { 'Cache-Control': 'public, max-age=300' },
+  )
+})
+
+app.get('/icon.png', () => {
+  const bytes = getIconPngBytes()
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      'Content-Type': 'image/png',
+      'Content-Length': String(bytes.byteLength),
+      'Cache-Control': 'public, max-age=86400',
+    },
+  })
+})
 
 app.get('/health', (c) => {
   const source = resolveDataSource(c.env)
@@ -141,6 +204,8 @@ async function buildEnrichedPortfolio(params: {
     const sellBuyRatio1h =
       topPool && topPool.buys1h > 0 ? topPool.sells1h / topPool.buys1h : null
 
+    const exitReality = computeExitReality(seed.uiBalance, priceUsd, liquidityUsd)
+
     const risk = computeRiskAssessment({
       mintAuthorityActive: info ? info.mintAuthority === 'yes' : null,
       freezeAuthorityActive: info ? info.freezeAuthority === 'yes' : null,
@@ -155,12 +220,14 @@ async function buildEnrichedPortfolio(params: {
       gtVerified: info ? info.gtVerified : null,
       isHoneypot: info?.isHoneypot ?? null,
       developerHoldingPct: info?.developerHoldingPct ?? null,
+      bagVsDepthPct: exitReality.bagVsDepthPct,
+      estHaircutPct: exitReality.estHaircutPct,
     })
 
     const decimals = market?.decimals ?? seed.decimals
     const rawBalance =
       seed.programType === 'demo-watchlist'
-        ? BigInt(Math.round(seed.uiBalance * Math.pow(10, decimals))).toString()
+        ? uiAmountToRawAmountString(seed.uiBalance, decimals)
         : seed.rawBalance
 
     return {
@@ -179,15 +246,24 @@ async function buildEnrichedPortfolio(params: {
       volume24hUsd: market?.volume24hUsd ?? topPool?.volume24hUsd ?? 0,
       topPoolAddress: topPool?.address ?? null,
       programType: seed.programType,
+      exitReality,
       risk,
     }
   })
 
   tokens.sort((a, b) => b.risk.score - a.risk.score || b.usdValue - a.usdValue)
 
+  const solValueUsd = solBalance * solPriceUsd
   const totalUsdValue =
-    solBalance * solPriceUsd +
+    solValueUsd +
     tokens.reduce((sum, t) => sum + (Number.isFinite(t.usdValue) ? t.usdValue : 0), 0)
+  const totalRealizableUsd =
+    solValueUsd +
+    tokens.reduce(
+      (sum, t) => sum + (Number.isFinite(t.exitReality.estRealizableUsd) ? t.exitReality.estRealizableUsd : 0),
+      0,
+    )
+  const criticalCount = tokens.filter((t) => t.risk.score >= 70).length
   const highestRiskToken = tokens[0] ?? null
 
   return {
@@ -197,6 +273,8 @@ async function buildEnrichedPortfolio(params: {
     solBalance,
     solPriceUsd,
     totalUsdValue,
+    totalRealizableUsd,
+    criticalCount,
     highestRiskScore: highestRiskToken?.risk.score ?? 0,
     highestRiskMint: highestRiskToken?.mint ?? null,
     tokens,
@@ -299,7 +377,7 @@ app.get('/portfolio', async (c) => {
     solBalance = 1.42
     seeds = DEMO_BASE_MINTS.map((item) => ({
       mint: item.mint,
-      rawBalance: String(Math.round(item.demoBalance * 1e6)),
+      rawBalance: uiAmountToRawAmountString(item.demoBalance, 6),
       uiBalance: item.demoBalance,
       decimals: 6,
       programType: 'demo-watchlist',
@@ -311,7 +389,7 @@ app.get('/portfolio', async (c) => {
       if (!seeds.some((s) => s.mint === fresh.mint)) {
         seeds.push({
           mint: fresh.mint,
-          rawBalance: String(Math.round(fresh.demoBalance * 1e6)),
+          rawBalance: uiAmountToRawAmountString(fresh.demoBalance, 6),
           uiBalance: fresh.demoBalance,
           decimals: 6,
           programType: 'demo-watchlist',
@@ -382,21 +460,40 @@ app.get('/token/:mint', async (c) => {
     const topPools = market?.topPools ?? []
     const primaryPool = topPools[0] ?? null
 
-    const [ohlcv, recentTrades] = primaryPool
-      ? await Promise.all([
-          fetchPoolOhlcv(c.env, primaryPool.address, 'hour', 24).catch(() => []),
-          fetchPoolTrades(c.env, primaryPool.address, 12).catch(() => []),
-        ])
-      : [[], []]
+    const [ohlcv, recentTrades, liquidityEvents, topHolders, token2022] = await Promise.all([
+      primaryPool ? fetchPoolOhlcv(c.env, primaryPool.address, 'hour', 24).catch(() => []) : Promise.resolve([]),
+      primaryPool ? fetchPoolTrades(c.env, primaryPool.address, 12).catch(() => []) : Promise.resolve([]),
+      primaryPool
+        ? fetchPoolLiquidityEvents(c.env, primaryPool.address, {
+            dex: primaryPool.dex,
+            developerAddress: info?.developerAddress ?? null,
+          })
+        : fetchPoolLiquidityEvents(c.env, ''),
+      fetchTokenTopHolders(c.env, mint).catch(() => null),
+      inspectMintAccountTraps(c.env, mint).catch(() => ({ ...DEFAULT_UNKNOWN_TRAP_REPORT })),
+    ])
 
     const sellBuyRatio1h =
       primaryPool && primaryPool.buys1h > 0 ? primaryPool.sells1h / primaryPool.buys1h : null
 
     const liquidityUsd = primaryPool?.reserveUsd ?? market?.totalReserveUsd ?? 0
 
+    const mintAuthorityActive =
+      info && info.mintAuthority !== 'unknown'
+        ? info.mintAuthority === 'yes'
+        : token2022.program !== 'unknown'
+          ? token2022.rpcMintAuthority !== null
+          : null
+    const freezeAuthorityActive =
+      info && info.freezeAuthority !== 'unknown'
+        ? info.freezeAuthority === 'yes'
+        : token2022.program !== 'unknown'
+          ? token2022.rpcFreezeAuthority !== null
+          : null
+
     const risk = computeRiskAssessment({
-      mintAuthorityActive: info ? info.mintAuthority === 'yes' : null,
-      freezeAuthorityActive: info ? info.freezeAuthority === 'yes' : null,
+      mintAuthorityActive,
+      freezeAuthorityActive,
       top10HolderPct: info?.top10Pct ?? null,
       liquidityUsd,
       poolAgeHours: primaryPool?.poolAgeHours ?? null,
@@ -408,6 +505,17 @@ app.get('/token/:mint', async (c) => {
       gtVerified: info ? info.gtVerified : null,
       isHoneypot: info?.isHoneypot ?? null,
       developerHoldingPct: info?.developerHoldingPct ?? null,
+      lpRemoved24hUsd: liquidityEvents.supported ? liquidityEvents.removed24hUsd : null,
+      lpRemovals24hCount: liquidityEvents.supported ? liquidityEvents.removals24hCount : null,
+      deployerPulledLiquidity: liquidityEvents.supported
+        ? liquidityEvents.deployerPulledLiquidity
+        : null,
+      permanentDelegateActive: token2022.permanentDelegate !== null,
+      transferHookActive: token2022.transferHookProgram !== null,
+      transferFeeBps: token2022.transferFeeBps,
+      defaultAccountFrozen: token2022.defaultAccountFrozen,
+      nonTransferable: token2022.nonTransferable,
+      topSingleWhalePct: topHolders?.topSingleWhalePct ?? null,
     })
 
     const detail: TokenDetailResponse = {
@@ -440,6 +548,9 @@ app.get('/token/:mint', async (c) => {
         developerHoldingPct: info?.developerHoldingPct ?? null,
       },
       risk,
+      liquidityEvents,
+      token2022,
+      topSingleWhalePct: topHolders?.topSingleWhalePct ?? null,
       topPools,
       ohlcv,
       recentTrades,
@@ -468,24 +579,67 @@ app.post('/register', async (c) => {
     rules?: Partial<AlertRules>
   } | null
 
-  if (!body?.owner || !isValidSolanaAddress(body.owner)) {
+  const owner = (body?.owner ?? '').trim()
+  if (owner === 'demo-watchlist') {
+    const demoRules: AlertRules = {
+      ...DEFAULT_ALERT_RULES,
+      ...(body?.rules ?? {}),
+    }
+    return c.json({
+      ok: true,
+      readOnlyDemo: true,
+      isSeekerPro: false,
+      maxWatchedMints: 5,
+      registration: {
+        owner: 'demo-watchlist',
+        rules: demoRules,
+        updatedAt: new Date().toISOString(),
+      },
+      attribution: ATTRIBUTION_TEXT,
+    })
+  }
+
+  if (!owner || !isValidSolanaAddress(owner)) {
     return c.json({ error: 'Valid owner Solana public key is required.' }, 400)
+  }
+
+  const isSeekerPro = await hasVerifiedSeekerPro(c.env, owner)
+  const maxWatchedMints = isSeekerPro ? 30 : 5
+
+  const rawWatched = body?.rules?.watchedMints
+  const sanitizedWatchedMints = Array.isArray(rawWatched)
+    ? Array.from(new Set(rawWatched.map((m) => String(m).trim()).filter(isValidSolanaAddress))).slice(
+        0,
+        maxWatchedMints,
+      )
+    : undefined
+
+  let sanitizedPriceThresholds: Record<string, number> | undefined
+  if (body?.rules?.priceThresholds && typeof body.rules.priceThresholds === 'object') {
+    const entries = Object.entries(body.rules.priceThresholds)
+      .filter(([mint, val]) => isValidSolanaAddress(mint) && typeof val === 'number' && Number.isFinite(val) && val > 0)
+      .slice(0, maxWatchedMints)
+    sanitizedPriceThresholds = Object.fromEntries(entries)
   }
 
   const rules: AlertRules = {
     ...DEFAULT_ALERT_RULES,
-    ...(body.rules ?? {}),
+    ...(body?.rules ?? {}),
+    ...(sanitizedWatchedMints !== undefined ? { watchedMints: sanitizedWatchedMints } : {}),
+    ...(sanitizedPriceThresholds !== undefined ? { priceThresholds: sanitizedPriceThresholds } : {}),
   }
 
   const saved = await saveDeviceRegistration(c.env, {
-    owner: body.owner,
-    expoPushToken: body.expoPushToken,
+    owner,
+    expoPushToken: body?.expoPushToken,
     rules,
     updatedAt: new Date().toISOString(),
   })
 
   return c.json({
     ok: true,
+    isSeekerPro,
+    maxWatchedMints,
     registration: saved,
     attribution: ATTRIBUTION_TEXT,
   })
@@ -575,6 +729,7 @@ app.post('/quote', async (c) => {
     owner?: string
     slippageBps?: number
     dryRun?: boolean
+    turbo?: boolean
   } | null
 
   if (!body?.inputMint || !isValidSolanaAddress(body.inputMint)) {
@@ -592,6 +747,7 @@ app.post('/quote', async (c) => {
       owner: body.owner,
       slippageBps: body.slippageBps,
       dryRun: body.dryRun,
+      turbo: Boolean(body.turbo),
     })
 
     return c.json({
