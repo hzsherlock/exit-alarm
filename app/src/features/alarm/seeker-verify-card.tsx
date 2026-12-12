@@ -11,14 +11,15 @@ import { useGetPrimarySkrDomain } from '@/features/wallet/data-access/use-get-pr
 import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
 import { formatError } from '@/features/wallet/util/format-error'
 import { requestSiwsNonce, verifySiwsSeeker } from './api-client'
-import { $seekerProVerified, setSeekerProVerified } from './store'
+import { $seekerProByWallet, setWalletSeekerPro } from './store'
 import { useSkrBalance } from './use-skr-balance'
 
 export function SeekerVerifyCard() {
   const { account, signIn } = useMobileWallet()
-  const seekerProVerified = useStore($seekerProVerified)
+  const seekerProMap = useStore($seekerProByWallet)
   const [verifying, setVerifying] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const walletSeekerPro = account ? Boolean(seekerProMap[account.address.toString()]) : false
 
   const skrDomainQuery = useGetPrimarySkrDomain(
     account?.address ?? ('11111111111111111111111111111111' as never),
@@ -51,10 +52,10 @@ export function SeekerVerifyCard() {
         signedMessage: Array.from(output.signedMessage),
       })
 
-      setSeekerProVerified(verified.isSeekerPro)
+      setWalletSeekerPro(walletAddr, verified.isSeekerPro)
       setStatusMessage(
         verified.isSeekerPro
-          ? `Seeker Pro unlocked! Verified ${verified.sgtMints.length} SGT mint(s) on server.`
+          ? `Seeker Pro unlocked for this wallet! Verified ${verified.sgtMints.length} SGT mint(s): up to 30 watched tokens + Turbo Priority Exit.`
           : 'SIWS signature verified cleanly, but this wallet holds no Mainnet Seeker Genesis Token.',
       )
     } catch (error) {
@@ -71,7 +72,7 @@ export function SeekerVerifyCard() {
           <Ionicons color="#22C55E" name="phone-portrait-outline" size={20} />
           <Card.Title className="text-lg font-bold">Seeker Pro (SGT + .skr)</Card.Title>
         </View>
-        {seekerProVerified || sgtQuery.data ? (
+        {walletSeekerPro || sgtQuery.data ? (
           <Chip color="success" size="sm" variant="soft">
             UNLOCKED
           </Chip>
@@ -83,7 +84,7 @@ export function SeekerVerifyCard() {
       </View>
 
       <Text className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
-        Verifies Solana Seeker hardware ownership server-side via Sign-In-With-Solana (SIWS) + Token-2022 Seeker Genesis Token check, and resolves your `.skr` domain.
+        Verifies Solana Seeker hardware ownership server-side via Sign-In-With-Solana (SIWS) + Token-2022 Seeker Genesis Token check. Unlocks unlimited watched tokens (up to 30) + Turbo Priority Exit on Mainnet swaps.
       </Text>
 
       {account ? (

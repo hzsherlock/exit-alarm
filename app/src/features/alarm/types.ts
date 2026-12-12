@@ -25,6 +25,47 @@ export interface RiskMetrics {
   developerHoldingPct: number | null
 }
 
+export interface ExitRealityEstimate {
+  spotValueUsd: number
+  sellSideDepthUsd: number
+  estRealizableUsd: number
+  estHaircutPct: number
+  bagVsDepthPct: number
+}
+
+export interface LiquidityRemovalSummary {
+  supported: boolean
+  coverageNote: string
+  removals24hCount: number
+  removed24hUsd: number
+  deployerPulledLiquidity: boolean
+  latestRemovalTx: string | null
+  latestRemovalAt: string | null
+  latestRemovalSender?: string | null
+}
+
+export interface Token2022TrapReport {
+  program: 'spl-token' | 'token-2022' | 'unknown'
+  permanentDelegate: string | null
+  transferHookProgram: string | null
+  transferFeeBps: number | null
+  defaultAccountFrozen: boolean
+  nonTransferable: boolean
+  rpcMintAuthority: string | null
+  rpcFreezeAuthority: string | null
+}
+
+export interface SavedExitReceipt {
+  id: string
+  mint: string
+  symbol: string
+  kind: 'mainnet-swap' | 'dry-run-sign' | 'devnet-memo' | 'batch-panic'
+  signature: string
+  explorerUrl: string | null
+  outAmountUsdc: number
+  createdAt: string
+}
+
 export interface RiskAssessment {
   score: number
   level: RiskLevel
@@ -65,6 +106,7 @@ export interface TokenHolding {
   volume24hUsd: number
   topPoolAddress: string | null
   programType: 'spl-token' | 'token-2022' | 'demo-watchlist'
+  exitReality?: ExitRealityEstimate
   risk: RiskAssessment
 }
 
@@ -75,6 +117,8 @@ export interface PortfolioResponse {
   solBalance: number
   solPriceUsd: number
   totalUsdValue: number
+  totalRealizableUsd?: number
+  criticalCount?: number
   highestRiskScore: number
   highestRiskMint: string | null
   tokens: TokenHolding[]
@@ -130,6 +174,9 @@ export interface TokenDetailResponse {
     developerHoldingPct: number | null
   }
   risk: RiskAssessment
+  liquidityEvents?: LiquidityRemovalSummary
+  token2022?: Token2022TrapReport
+  topSingleWhalePct?: number | null
   topPools: PoolSummary[]
   ohlcv: OhlcvCandle[]
   recentTrades: RecentTrade[]
@@ -203,6 +250,8 @@ export interface ExitQuoteResponse {
   routeLabels: string[]
   swapTransaction: string | null
   lastValidBlockHeight: number | null
+  minContextSlot?: number | null
+  assembledAtMs?: number
   dryRunOnly: boolean
   note?: string
   attribution: string

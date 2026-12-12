@@ -1,5 +1,5 @@
 import { NativeModules, Platform } from 'react-native'
-import { $apiBaseUrl } from './store'
+import { $apiBaseUrl, rememberActiveOwner } from './store'
 import type { PortfolioResponse } from './types'
 import { formatUsdCompact } from './ui/format'
 
@@ -60,6 +60,7 @@ export function configureAndroidBackgroundMonitor(params: {
   demoMode: boolean
   enabled: boolean
 }) {
+  rememberActiveOwner(params.owner)
   const mod = getNativeModule()
   if (!mod?.configureBackgroundMonitor) return
   try {

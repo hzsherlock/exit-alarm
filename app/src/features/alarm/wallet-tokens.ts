@@ -1,7 +1,14 @@
+import { useStore } from '@nanostores/react'
 import { address, type Address } from '@solana/kit'
 import { useQuery } from '@tanstack/react-query'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
-import { analyzeWalletPortfolio, fetchDemoWatchlistPortfolio } from './api-client'
+import {
+  analyzeWalletPortfolio,
+  fetchDemoWatchlistPortfolio,
+  fetchWalletPortfolioViaWorker,
+  isValidSolanaAddressClient,
+} from './api-client'
+import { $xrayOwner } from './store'
 import { SKR_MINT } from './types'
 
 const TOKEN_PROGRAM_ID = address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
@@ -9,6 +16,7 @@ const TOKEN_2022_PROGRAM_ID = address('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxu
 
 interface ParsedTokenAccountItem {
   account: {
+    owner?: string
     data: {
       parsed?: {
         info?: {
@@ -36,16 +44,14 @@ export async function readDeviceWalletHoldings(
         { programId: TOKEN_PROGRAM_ID },
         { encoding: 'jsonParsed', commitment: 'confirmed' },
       )
-      .send()
-      .catch(() => ({ value: [] })),
+      .send(),
     rpc
       .getTokenAccountsByOwner(
         ownerAddress,
         { programId: TOKEN_2022_PROGRAM_ID },
         { encoding: 'jsonParsed', commitment: 'confirmed' },
       )
-      .send()
-      .catch(() => ({ value: [] })),
+      .send(),
   ])
 
   const merged = new Map<
@@ -106,23 +112,114 @@ export async function readDeviceWalletHoldings(
   }
 }
 
-export function useExitAlarmPortfolio(demoMode: boolean) {
+export function useExitAlarmPortfolio(demoMode: boolean, xrayOwnerOverride?: string | null) {
   const { account, chain, client } = useMobileWallet()
+  const storeXrayOwner = useStore($xrayOwner)
+  const activeXray = xrayOwnerOverride !== undefined ? xrayOwnerOverride : storeXrayOwner
 
   return useQuery({
-    queryKey: ['exit-alarm-portfolio', chain, account?.address ?? 'disconnected', demoMode],
+    queryKey: [
+      'exit-alarm-portfolio',
+      chain,
+      account?.address ?? 'disconnected',
+      demoMode,
+      activeXray ?? 'none',
+    ],
     staleTime: 30_000,
     queryFn: async () => {
+      if (activeXray && isValidSolanaAddressClient(activeXray)) {
+        return fetchWalletPortfolioViaWorker(activeXray, chain)
+      }
       if (demoMode || !account) {
         return fetchDemoWatchlistPortfolio()
       }
 
-      const holdings = await readDeviceWalletHoldings(client.rpc, account.address)
-      return analyzeWalletPortfolio({
-        owner: account.address.toString(),
-        solBalance: holdings.solBalance,
-        tokens: holdings.tokens,
-      })
+      try {
+        const holdings = await readDeviceWalletHoldings(client.rpc, account.address)
+        return await analyzeWalletPortfolio({
+          owner: account.address.toString(),
+          solBalance: holdings.solBalance,
+          tokens: holdings.tokens,
+        })
+      } catch {
+        // Automatic fallback when public mobile RPC returns HTTP 403 / 429
+        return await fetchWalletPortfolioViaWorker(account.address.toString(), chain)
+      }
+    },
+  })
+}
+
+export interface LiveMintBalance {
+  rawBalance: string
+  uiBalance: number
+  decimals: number
+  programType: 'spl-token' | 'token-2022'
+  priceUsd?: number
+  symbol?: string
+}
+
+export function useLiveMintBalance(mint: string, enabled = true) {
+  const { account, chain, client } = useMobileWallet()
+
+  return useQuery<LiveMintBalance | null>({
+    queryKey: ['exit-alarm-live-mint-balance', chain, account?.address ?? 'none', mint],
+    enabled: Boolean(enabled && account && isValidSolanaAddressClient(mint)),
+    staleTime: 15_000,
+    queryFn: async () => {
+      if (!account) return null
+      try {
+        const res = await client.rpc
+          .getTokenAccountsByOwner(
+            account.address,
+            { mint: address(mint) },
+            { encoding: 'jsonParsed', commitment: 'confirmed' },
+          )
+          .send()
+
+        let totalRaw = 0n
+        let totalUi = 0
+        let decimals = 6
+        let programType: 'spl-token' | 'token-2022' = 'spl-token'
+
+        for (const rawItem of res.value ?? []) {
+          const item = rawItem as unknown as ParsedTokenAccountItem
+          const amt = item?.account?.data?.parsed?.info?.tokenAmount
+          if (!amt) continue
+          const raw = BigInt(amt.amount ?? '0')
+          if (raw <= 0n) continue
+          decimals = amt.decimals ?? decimals
+          totalRaw += raw
+          totalUi +=
+            amt.uiAmount !== null && amt.uiAmount !== undefined
+              ? amt.uiAmount
+              : Number(raw) / Math.pow(10, decimals)
+          if (item.account?.owner === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb') {
+            programType = 'token-2022'
+          }
+        }
+
+        if (totalRaw <= 0n) return null
+        return {
+          rawBalance: totalRaw.toString(),
+          uiBalance: totalUi,
+          decimals,
+          programType,
+        }
+      } catch {
+        // Fallback to Worker multi-RPC if mobile RPC returned 403/429
+        const wp = await fetchWalletPortfolioViaWorker(account.address.toString(), chain)
+        const match = wp.tokens.find((t) => t.mint === mint)
+        if (!match || match.programType === 'demo-watchlist') return null
+        if (!/^\d+$/.test(match.rawBalance) || BigInt(match.rawBalance) <= 0n) return null
+        return {
+          rawBalance: match.rawBalance,
+          uiBalance: match.uiBalance,
+          decimals: match.decimals,
+          programType: match.programType,
+          priceUsd: match.priceUsd,
+          symbol: match.symbol,
+        }
+      }
     },
   })
 }

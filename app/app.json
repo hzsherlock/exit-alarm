@@ -9,6 +9,7 @@
       },
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "package": "com.exitalarm.app",
+      "versionCode": 3,
       "predictiveBackGestureEnabled": false
     },
     "experiments": {
@@ -20,7 +21,7 @@
       "icon": "./assets/expo.icon"
     },
     "name": "Exit Alarm",
-    "version": "0.2.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "plugins": [
       [

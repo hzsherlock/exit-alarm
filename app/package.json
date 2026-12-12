@@ -13,10 +13,11 @@
     "lint": "expo lint --fix",
     "lint:check": "expo lint",
     "start": "expo start",
+    "test:tx-guard": "node scripts/test-tx-guard.mjs",
     "web": "expo start --web"
   },
-  "displayName": "App example",
-  "description": "A Solana mobile app template with Expo, React Native, Solana Kit, Mobile Wallet Adapter actions, and Uniwind.",
+  "displayName": "Exit Alarm",
+  "description": "Autonomous Solana Mobile rug-pull survival shield with native Android widgets, WorkManager background alarms, CoinGecko Pro onchain forensics, and TxGuard-verified one-tap USDC exits.",
   "usecase": "Mobile",
   "keywords": [
     "expo",
@@ -29,7 +30,7 @@
     "wallet-ui"
   ],
   "main": "./index.js",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "dependencies": {
     "@expo/metro-runtime": "~58.0.15",
     "@expo/vector-icons": "^15.0.2",

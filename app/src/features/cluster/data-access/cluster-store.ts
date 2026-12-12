@@ -35,9 +35,14 @@ interface StoredClusterState {
   clusters?: StoredCluster[]
 }
 
-const DEFAULT_CLUSTER_ID = 'solana:devnet' as SolanaClusterId
+const DEFAULT_CLUSTER_ID = 'solana:mainnet' as SolanaClusterId
 
 export const DEFAULT_CLUSTERS = [
+  {
+    id: 'solana:mainnet' as SolanaClusterId,
+    label: 'Mainnet',
+    url: 'https://api.mainnet-beta.solana.com',
+  },
   {
     id: 'solana:devnet' as SolanaClusterId,
     label: 'Devnet',
@@ -52,11 +57,6 @@ export const DEFAULT_CLUSTERS = [
     id: 'solana:localnet' as SolanaClusterId,
     label: 'Localhost',
     url: '',
-  },
-  {
-    id: 'solana:mainnet' as SolanaClusterId,
-    label: 'Mainnet',
-    url: 'https://api.mainnet-beta.solana.com',
   },
 ] as const satisfies readonly Omit<AppCluster, 'isEnabled'>[]
 

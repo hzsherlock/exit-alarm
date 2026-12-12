@@ -9,6 +9,43 @@ import type {
   TokenDetailResponse,
 } from './types'
 
+const BASE58_MINT_REGEX = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
+const COMMON_QUOTE_MINTS = new Set([
+  'So11111111111111111111111111111111111111112',
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+  '11111111111111111111111111111111',
+])
+
+export function isValidSolanaAddressClient(address: string | null | undefined): boolean {
+  if (!address) return false
+  return BASE58_MINT_REGEX.test(address.trim())
+}
+
+export function extractSolanaMintFromText(rawText: string | null | undefined): string | null {
+  if (!rawText) return null
+  const text = rawText.trim()
+  if (!text) return null
+  if (BASE58_MINT_REGEX.test(text)) return text
+
+  const directPatterns = [
+    /(?:pump\.fun\/(?:coin\/)?|solscan\.io\/token\/|birdeye\.so\/token\/|rugcheck\.xyz\/tokens\/)([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+    /dexscreener\.com\/solana\/([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+    /jup\.ag\/swap\/[A-Za-z0-9]+-([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+    /[?&](?:inputMint|outputMint|mint|token)=([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+  ]
+  for (const pat of directPatterns) {
+    const m = pat.exec(text)
+    if (m?.[1] && !COMMON_QUOTE_MINTS.has(m[1])) {
+      return m[1]
+    }
+  }
+
+  const matches = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/g) ?? []
+  const nonQuote = matches.find((candidate) => !COMMON_QUOTE_MINTS.has(candidate))
+  return nonQuote ?? matches[0] ?? null
+}
+
 function getBaseUrl(): string {
   return $apiBaseUrl.get().replace(/\/+$/, '')
 }
@@ -61,6 +98,14 @@ export function fetchDemoWatchlistPortfolio(): Promise<PortfolioResponse> {
   return apiJson<PortfolioResponse>('/portfolio?demo=true')
 }
 
+export function fetchWalletPortfolioViaWorker(
+  owner: string,
+  cluster?: string,
+): Promise<PortfolioResponse> {
+  const qs = `owner=${encodeURIComponent(owner)}${cluster ? `&cluster=${encodeURIComponent(cluster)}` : ''}`
+  return apiJson<PortfolioResponse>(`/portfolio?${qs}`)
+}
+
 export function analyzeWalletPortfolio(params: {
   owner: string
   solBalance: number
@@ -86,11 +131,14 @@ export function registerAlertRules(params: {
   owner: string
   expoPushToken?: string
   rules: AlertRules
-}): Promise<{ ok: boolean }> {
-  return apiJson<{ ok: boolean }>('/register', {
-    method: 'POST',
-    body: JSON.stringify(params),
-  })
+}): Promise<{ ok: boolean; isSeekerPro?: boolean; maxWatchedMints?: number; readOnlyDemo?: boolean }> {
+  return apiJson<{ ok: boolean; isSeekerPro?: boolean; maxWatchedMints?: number; readOnlyDemo?: boolean }>(
+    '/register',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  )
 }
 
 export function fetchServerAlerts(owner: string): Promise<{
@@ -128,6 +176,7 @@ export function fetchExitQuote(params: {
   owner?: string
   slippageBps?: number
   dryRun?: boolean
+  turbo?: boolean
 }): Promise<ExitQuoteResponse> {
   return apiJson<ExitQuoteResponse>('/quote', {
     method: 'POST',

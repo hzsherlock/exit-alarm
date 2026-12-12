@@ -16,7 +16,7 @@ import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-bu
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { formatError } from '@/features/wallet/util/format-error'
 import { triggerSimulatedRugAlert } from './notifications'
-import { $alertRules, $demoMode, $seekerProVerified, setDemoMode } from './store'
+import { $alertRules, $demoMode, $seekerProByWallet, setDemoMode } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
 import { asciiUpper, formatUsdCompact } from './ui/format'
 import { RiskGauge } from './ui/risk-gauge'
@@ -34,7 +34,7 @@ export function ExitAlarmPortfolioScreen() {
 
   const demoMode = useStore($demoMode)
   const alertRules = useStore($alertRules)
-  const seekerProVerified = useStore($seekerProVerified)
+  const seekerProMap = useStore($seekerProByWallet)
   const [simulating, setSimulating] = useState(false)
 
   const portfolioQuery = useExitAlarmPortfolio(demoMode)
@@ -49,7 +49,7 @@ export function ExitAlarmPortfolioScreen() {
   const skrBalanceQuery = useSkrBalance(account?.address)
 
   const skrDomain = account ? skrDomainQuery.data : null
-  const isSeekerPro = Boolean(account && (seekerProVerified || sgtQuery.data))
+  const isSeekerPro = Boolean(account && (seekerProMap[account.address.toString()] || sgtQuery.data))
   const skrBalance = skrBalanceQuery.data ?? 0
 
   const highestRiskScore = portfolio?.highestRiskScore ?? 0

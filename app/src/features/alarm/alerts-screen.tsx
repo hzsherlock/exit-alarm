@@ -5,10 +5,11 @@ import { useRouter } from 'expo-router'
 import { Button } from 'heroui-native/button'
 import { Card } from 'heroui-native/card'
 import { useToast } from 'heroui-native/toast'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, Switch, Text, View } from 'react-native'
 
 import { useTheme } from '@/features/shell/data-access/use-theme'
+import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
 import { formatError } from '@/features/wallet/util/format-error'
 import { registerAlertRules, triggerServerBackgroundAlert } from './api-client'
 import { ensureNotificationPermissions, triggerSimulatedRugAlert } from './notifications'
@@ -16,6 +17,7 @@ import {
   $alertRules,
   $demoMode,
   $localAlerts,
+  $seekerProByWallet,
   toggleMutedMint,
   updateAlertRules,
 } from './store'
@@ -43,8 +45,16 @@ export function AlertsScreen() {
   const rules = useStore($alertRules)
   const localAlerts = useStore($localAlerts)
   const demoMode = useStore($demoMode)
+  const seekerProMap = useStore($seekerProByWallet)
+  const sgtQuery = useHasSeekerGenesisToken(
+    account?.address ?? ('11111111111111111111111111111111' as never),
+  )
+  const isSeekerPro = Boolean(account && (seekerProMap[account.address.toString()] || sgtQuery.data))
+  const maxWatchedMints = isSeekerPro ? 30 : 5
+
   const portfolioQuery = useExitAlarmPortfolio(demoMode)
-  const tokens = portfolioQuery.data?.tokens ?? []
+  const tokens = useMemo(() => portfolioQuery.data?.tokens ?? [], [portfolioQuery.data?.tokens])
+  const watchedMintsKey = useMemo(() => tokens.map((t) => t.mint).join(','), [tokens])
 
   const [syncing, setSyncing] = useState(false)
   const [simulating, setSimulating] = useState(false)
@@ -56,6 +66,22 @@ export function AlertsScreen() {
       if (status) setBgStatus(status)
     })
   }, [rules.enabled])
+
+  useEffect(() => {
+    if (!account || demoMode || tokens.length === 0) return
+    const timer = setTimeout(() => {
+      void registerAlertRules({
+        owner: account.address.toString(),
+        rules: {
+          ...rules,
+          watchedMints: tokens.map((t) => t.mint),
+        },
+      }).catch(() => {
+        // Silent background auto-sync; user can always trigger manual Sync
+      })
+    }, 800)
+    return () => clearTimeout(timer)
+  }, [account, demoMode, rules, tokens, watchedMintsKey])
 
   async function handleArmBackgroundTest() {
     if (armingBg) return
@@ -122,7 +148,7 @@ export function AlertsScreen() {
       })
       toast.show({
         label: 'Watchlist synced to Worker',
-        description: `Monitoring ${tokens.length} token(s) on 1-minute cron intervals.`,
+        description: `Monitoring ${Math.min(tokens.length, maxWatchedMints)}/${maxWatchedMints} token(s) on 5-minute cron intervals.`,
         placement: 'bottom',
         variant: 'success',
       })
@@ -223,9 +249,14 @@ export function AlertsScreen() {
           </View>
         </View>
 
-        <View className="flex-row justify-between rounded-xl bg-neutral-100 p-3 dark:bg-neutral-900">
+        <View className="gap-1 rounded-xl bg-neutral-100 p-3 dark:bg-neutral-900">
           <Text className="text-xs text-neutral-600 dark:text-neutral-300">
             {`Triggers: Liq -${rules.liquidityDropPct}% · 1h Drop -${rules.priceDrop1hPct}% · Risk ≥ ${rules.maxRiskScore}`}
+          </Text>
+          <Text className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            {isSeekerPro
+              ? `Watched-mint cap: Seeker Pro (up to 30 tokens)`
+              : `Watched-mint cap: Standard Shield (up to 5 tokens · Seeker Pro: up to 30)`}
           </Text>
         </View>
 
@@ -271,7 +302,7 @@ export function AlertsScreen() {
           </Text>
         </View>
         <Text className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
-          Native Kotlin WorkManager polls our Cloudflare Worker even when Exit Alarm is closed or locked, refreshing the 4x2 home widget and firing cold-start heads-up rug alarms that deep-link straight to Exit to USDC.
+          Native Kotlin WorkManager polls our Cloudflare Worker even when Exit Alarm is closed or locked, refreshing both the 4x2 Shield & 2x2 Panic Pulse home widgets and firing cold-start dual-action heads-up rug alarms (Panic Exit / Inspect Risk).
         </Text>
         {bgStatus?.lastCheckAt ? (
           <Text className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
@@ -345,7 +376,7 @@ export function AlertsScreen() {
                     symbol: alert.symbol,
                     priceUsd: String(alert.priceUsd),
                     riskScore: String(alert.riskScore),
-                    programType: 'demo-watchlist',
+                    programType: demoMode ? 'demo-watchlist' : undefined,
                   },
                 })
               }

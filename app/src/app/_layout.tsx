@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router'
 import { Tabs } from 'expo-router/js-tabs'
 import { useEffect } from 'react'
 
+import { $demoMode } from '@/features/alarm/store'
 import { AppProviders } from '@/features/core/data-access/app-providers'
 import { useTheme } from '@/features/shell/data-access/use-theme'
 
@@ -27,12 +28,25 @@ function AppTabs() {
         | { mint?: string; symbol?: string; action?: string }
         | undefined
       if (data?.mint) {
+        const mint = String(data.mint)
+        const symbol = data.symbol ? String(data.symbol) : undefined
+        if (data.action === 'open-risk') {
+          router.push({
+            pathname: '/token/[mint]',
+            params: {
+              mint,
+              symbol,
+            },
+          })
+          return
+        }
         router.push({
           pathname: '/exit/[mint]',
           params: {
-            mint: String(data.mint),
-            symbol: data.symbol ? String(data.symbol) : undefined,
-            programType: 'demo-watchlist',
+            mint,
+            symbol,
+            pct: '100',
+            ...($demoMode.get() ? { programType: 'demo-watchlist' } : {}),
           },
         })
       }

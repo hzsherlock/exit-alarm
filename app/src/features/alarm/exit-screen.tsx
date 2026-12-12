@@ -1,27 +1,27 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { useStore } from '@nanostores/react'
 import { getAddMemoInstruction } from '@solana-program/memo'
-import {
-  getBase58Decoder,
-  getBase64Encoder,
-  getTransactionDecoder,
-  type Instruction,
-} from '@solana/kit'
+import { getBase58Decoder, type Instruction } from '@solana/kit'
 import { useQuery } from '@tanstack/react-query'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useLocalSearchParams } from 'expo-router'
 import { Button } from 'heroui-native/button'
 import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
-import { useState } from 'react'
-import { ActivityIndicator, Linking, ScrollView, Text, View } from 'react-native'
+import { useMemo, useState } from 'react'
+import { ActivityIndicator, Linking, ScrollView, Share, Switch, Text, View } from 'react-native'
 
 import { useTheme } from '@/features/shell/data-access/use-theme'
+import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 import { executeWalletSignMessage } from '@/features/wallet/util/execute-wallet-sign-message'
 import { formatError } from '@/features/wallet/util/format-error'
 import { fetchExitQuote } from './api-client'
+import { $seekerProByWallet, $xrayOwner, prependExitReceipt } from './store'
+import { uiAmountToRawUnitsString, verifySwapTransactionWithTxGuard } from './tx-guard'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
 import { asciiUpper, formatPriceUsd, formatTokenBalance } from './ui/format'
+import { useLiveMintBalance } from './wallet-tokens'
 
 const PRESETS = [25, 50, 100] as const
 
@@ -35,30 +35,63 @@ export function ExitFlowScreen() {
     uiBalance?: string
     programType?: string
     riskScore?: string
+    pct?: string
   }>()
 
   const wallet = useMobileWallet()
   const { account, chain, client, connect, sendTransactions, signAndSendTransaction, signMessages } = wallet
   const { tintColor } = useTheme()
 
+  const xrayOwner = useStore($xrayOwner)
+  const seekerProMap = useStore($seekerProByWallet)
+  const sgtQuery = useHasSeekerGenesisToken(
+    account?.address ?? ('11111111111111111111111111111111' as never),
+  )
+  const isSeekerPro = Boolean(account && (seekerProMap[account.address.toString()] || sgtQuery.data))
+
   const tokenMint = Array.isArray(params.mint) ? params.mint[0] : (params.mint ?? '')
-  const symbol = (Array.isArray(params.symbol) ? params.symbol[0] : params.symbol) || tokenMint.slice(0, 6)
-  const decimals = Number(params.decimals ?? 6) || 6
-  const priceUsd = Number(params.priceUsd ?? 0) || 0
-  const programType = Array.isArray(params.programType) ? params.programType[0] : params.programType
+  const paramSymbol = (Array.isArray(params.symbol) ? params.symbol[0] : params.symbol) || tokenMint.slice(0, 6)
+  const paramDecimals = Number(params.decimals ?? 6) || 6
+  const paramPriceUsd = Number(params.priceUsd ?? 0) || 0
+  const paramProgramType = Array.isArray(params.programType) ? params.programType[0] : params.programType
+  const paramRawBalance = Array.isArray(params.rawBalance) ? params.rawBalance[0] : (params.rawBalance ?? '')
+  const parsedParamUiBalance = Number(params.uiBalance ?? 0) || 0
   const riskScore = Number(params.riskScore ?? 0) || 0
 
+  const liveBalanceQuery = useLiveMintBalance(
+    tokenMint,
+    Boolean(account && !xrayOwner && paramProgramType !== 'demo-watchlist'),
+  )
+  const liveBal = liveBalanceQuery.data
+  const hasLivePositive = Boolean(
+    liveBal && /^\d+$/.test(liveBal.rawBalance) && BigInt(liveBal.rawBalance) > 0n,
+  )
+
+  const effectiveRawBalance = hasLivePositive ? liveBal!.rawBalance : paramRawBalance
+  const effectiveUiBalance = hasLivePositive ? liveBal!.uiBalance : parsedParamUiBalance
+  const effectiveDecimals = hasLivePositive ? liveBal!.decimals : paramDecimals
+  const effectiveProgramType = hasLivePositive ? liveBal!.programType : paramProgramType
+  const effectivePriceUsd =
+    hasLivePositive && typeof liveBal!.priceUsd === 'number' && liveBal!.priceUsd > 0
+      ? liveBal!.priceUsd
+      : paramPriceUsd
+  const symbol = hasLivePositive && liveBal!.symbol ? liveBal!.symbol : paramSymbol
+
   const hasRealBalance =
-    programType !== 'demo-watchlist' &&
-    Boolean(params.rawBalance) &&
-    /^\d+$/.test(String(params.rawBalance)) &&
-    BigInt(String(params.rawBalance)) > 0n
+    effectiveProgramType !== 'demo-watchlist' &&
+    Boolean(effectiveRawBalance) &&
+    /^\d+$/.test(effectiveRawBalance) &&
+    BigInt(effectiveRawBalance) > 0n
 
   const isMainnet = chain === 'solana:mainnet'
-  const isLiveMainnetSwap = isMainnet && hasRealBalance && Boolean(account)
+  const isLiveMainnetSwap = isMainnet && hasRealBalance && Boolean(account) && !xrayOwner
   const isDryRunMode = !isLiveMainnetSwap
 
-  const [pct, setPct] = useState<number>(100)
+  const initialPctRaw = Number(Array.isArray(params.pct) ? params.pct[0] : params.pct)
+  const initialPct = initialPctRaw === 25 || initialPctRaw === 50 || initialPctRaw === 100 ? initialPctRaw : 100
+
+  const [pct, setPct] = useState<number>(initialPct)
+  const [turboEnabled, setTurboEnabled] = useState<boolean>(false)
   const [submitting, setSubmitting] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [resultState, setResultState] = useState<{
@@ -68,28 +101,40 @@ export function ExitFlowScreen() {
     summary: string
   } | null>(null)
 
-  // Compute raw amount to quote using real wallet balance or realistic demo position size
-  const parsedParamRaw =
-    Boolean(params.rawBalance) && /^\d+$/.test(String(params.rawBalance)) && BigInt(String(params.rawBalance)) > 0n
-      ? BigInt(String(params.rawBalance))
+  const activeTurbo = turboEnabled && isSeekerPro
+
+  // Compute raw amount to quote using BigInt precision (real balance or realistic demo size)
+  const parsedEffectiveRaw =
+    Boolean(effectiveRawBalance) &&
+    /^\d+$/.test(effectiveRawBalance) &&
+    BigInt(effectiveRawBalance) > 0n
+      ? BigInt(effectiveRawBalance)
       : null
-  const parsedUiBalance = Number(params.uiBalance ?? 0)
   const fallbackUiAmount =
-    parsedUiBalance > 0
-      ? parsedUiBalance
-      : priceUsd > 0
-        ? Math.max(100, Math.round(25 / priceUsd))
+    effectiveUiBalance > 0
+      ? effectiveUiBalance
+      : effectivePriceUsd > 0
+        ? Math.max(100, Math.round(25 / effectivePriceUsd))
         : 100
-  const scaleFactor = Math.pow(10, Math.min(decimals, 9))
+  const fallbackRawStr = uiAmountToRawUnitsString(fallbackUiAmount, effectiveDecimals)
+  const fallbackRawBigInt =
+    /^\d+$/.test(fallbackRawStr) && BigInt(fallbackRawStr) > 0n ? BigInt(fallbackRawStr) : 1n
   const baseRawAmount =
-    hasRealBalance && parsedParamRaw
-      ? parsedParamRaw
-      : parsedParamRaw ?? BigInt(Math.max(1, Math.round(fallbackUiAmount * scaleFactor)))
+    hasRealBalance && parsedEffectiveRaw
+      ? parsedEffectiveRaw
+      : (parsedEffectiveRaw ?? fallbackRawBigInt)
   const quoteRawAmount = ((baseRawAmount * BigInt(pct)) / 100n).toString()
   const displayUiAmount = (fallbackUiAmount * pct) / 100
 
   const quoteQuery = useQuery({
-    queryKey: ['exit-alarm-quote', tokenMint, quoteRawAmount, isDryRunMode, account?.address ?? 'none'],
+    queryKey: [
+      'exit-alarm-quote',
+      tokenMint,
+      quoteRawAmount,
+      isDryRunMode,
+      activeTurbo,
+      account?.address ?? 'none',
+    ],
     enabled: Boolean(tokenMint) && BigInt(quoteRawAmount) > 0n,
     staleTime: 15_000,
     queryFn: () =>
@@ -99,30 +144,81 @@ export function ExitFlowScreen() {
         owner: account?.address.toString(),
         slippageBps: 150,
         dryRun: isDryRunMode,
+        turbo: activeTurbo,
       }),
   })
 
   const quote = quoteQuery.data
+
+  const txGuard = useMemo(() => {
+    if (!isLiveMainnetSwap || !quote?.swapTransaction || !account) return null
+    return verifySwapTransactionWithTxGuard({
+      swapTransactionBase64: quote.swapTransaction,
+      expectedOwner: account.address.toString(),
+      assembledAtMs: quote.assembledAtMs,
+    })
+  }, [account, isLiveMainnetSwap, quote])
 
   async function handleMainnetJupiterExit() {
     if (!account || !quote?.swapTransaction) return
     setSubmitting(true)
     setStatusError(null)
     try {
-      const {
-        context: { slot: minContextSlot },
-      } = await client.rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()
+      let activeQuote = quote
+      if (!activeQuote.assembledAtMs || Date.now() - activeQuote.assembledAtMs > 12_000) {
+        activeQuote = await fetchExitQuote({
+          inputMint: tokenMint,
+          amount: quoteRawAmount,
+          owner: account.address.toString(),
+          slippageBps: 150,
+          dryRun: false,
+          turbo: activeTurbo,
+        })
+      }
 
-      const txBytes = getBase64Encoder().encode(quote.swapTransaction)
-      const decodedTx = getTransactionDecoder().decode(txBytes)
-      const sigBytes = await signAndSendTransaction(decodedTx as never, minContextSlot)
+      const guard = verifySwapTransactionWithTxGuard({
+        swapTransactionBase64: activeQuote.swapTransaction ?? '',
+        expectedOwner: account.address.toString(),
+        assembledAtMs: activeQuote.assembledAtMs,
+      })
+
+      if (!guard.ok || !guard.decodedTransaction) {
+        setStatusError(`TxGuard blocked transaction: ${guard.reasons.join(' ')}`)
+        return
+      }
+
+      let slotBigInt = 0n
+      if (typeof activeQuote.minContextSlot === 'number' && activeQuote.minContextSlot > 0) {
+        slotBigInt = BigInt(Math.max(0, Math.trunc(activeQuote.minContextSlot - 2)))
+      } else {
+        try {
+          const latest = await client.rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()
+          slotBigInt = latest.context.slot
+        } catch {
+          slotBigInt = 0n
+        }
+      }
+
+      const sigBytes = await signAndSendTransaction(guard.decodedTransaction as never, slotBigInt)
       const signature = getBase58Decoder().decode(sigBytes)
+      const explorerUrl = `https://solscan.io/tx/${signature}`
+
+      prependExitReceipt({
+        id: `exit-${Date.now()}-${signature.slice(0, 8)}`,
+        mint: tokenMint,
+        symbol,
+        kind: 'mainnet-swap',
+        signature,
+        explorerUrl,
+        outAmountUsdc: activeQuote.outAmountUsdc,
+        createdAt: new Date().toISOString(),
+      })
 
       setResultState({
         kind: 'mainnet-swap',
         signature,
-        explorerUrl: `https://explorer.solana.com/tx/${signature}`,
-        summary: `Submitted Mainnet Jupiter exit of ${symbol} -> ~${quote.outAmountUsdc.toFixed(2)} USDC.`,
+        explorerUrl,
+        summary: `Submitted Mainnet Jupiter exit of ${symbol} (${pct}%) -> ~${activeQuote.outAmountUsdc.toFixed(2)} USDC.`,
       })
     } catch (error) {
       setStatusError(formatError(error))
@@ -136,7 +232,8 @@ export function ExitFlowScreen() {
     setSubmitting(true)
     setStatusError(null)
     try {
-      const estUsdc = quote ? quote.outAmountUsdc.toFixed(4) : (displayUiAmount * priceUsd).toFixed(4)
+      const estUsdcNum = quote ? quote.outAmountUsdc : displayUiAmount * effectivePriceUsd
+      const estUsdc = estUsdcNum.toFixed(4)
       const intentPayload = [
         'EXIT_ALARM_DRY_RUN_ORDER_V1',
         `cluster=${chain}`,
@@ -151,6 +248,17 @@ export function ExitFlowScreen() {
       const signatureBase64 = await executeWalletSignMessage({
         text: intentPayload,
         signMessages,
+      })
+
+      prependExitReceipt({
+        id: `dry-${Date.now()}-${signatureBase64.slice(0, 8)}`,
+        mint: tokenMint,
+        symbol,
+        kind: 'dry-run-sign',
+        signature: signatureBase64,
+        explorerUrl: null,
+        outAmountUsdc: estUsdcNum,
+        createdAt: new Date().toISOString(),
       })
 
       setResultState({
@@ -174,11 +282,24 @@ export function ExitFlowScreen() {
       const memoText = `ExitAlarm DryRun: ${symbol} (${pct}%) risk=${riskScore}/100`
       const instructions: Instruction[] = [getAddMemoInstruction({ memo: memoText })]
       const signature = await sendTransactions(instructions)
+      const explorerUrl = `https://solscan.io/tx/${signature}?cluster=devnet`
+      const estUsdcNum = quote ? quote.outAmountUsdc : displayUiAmount * effectivePriceUsd
+
+      prependExitReceipt({
+        id: `memo-${Date.now()}-${signature.slice(0, 8)}`,
+        mint: tokenMint,
+        symbol,
+        kind: 'devnet-memo',
+        signature,
+        explorerUrl,
+        outAmountUsdc: estUsdcNum,
+        createdAt: new Date().toISOString(),
+      })
 
       setResultState({
         kind: 'devnet-memo',
         signature,
-        explorerUrl: `https://explorer.solana.com/tx/${signature}?cluster=devnet`,
+        explorerUrl,
         summary: `Devnet exit memo transaction broadcast and signed via MWA.`,
       })
     } catch (error) {
@@ -188,11 +309,37 @@ export function ExitFlowScreen() {
     }
   }
 
+  async function handleShareExitProof() {
+    if (!resultState) return
+    const lines = [
+      `Exit Alarm Proof — ${symbol} (${pct}%)`,
+      resultState.summary,
+      `Signature: ${resultState.signature}`,
+      ...(resultState.explorerUrl ? [`Solscan: ${resultState.explorerUrl}`] : []),
+    ]
+    await Share.share({ message: lines.join('\n') })
+  }
+
   return (
     <ScrollView
       className="flex-1 bg-white dark:bg-black"
       contentContainerClassName="gap-4 px-4 py-3 pb-12"
     >
+      {/* Read-Only X-Ray Mode Banner */}
+      {xrayOwner ? (
+        <Card className="gap-1.5 border border-amber-500/50 bg-amber-500/10 p-4">
+          <View className="flex-row items-center gap-2">
+            <Ionicons color="#F59E0B" name="eye-outline" size={18} />
+            <Text className="text-sm font-bold text-amber-600 dark:text-amber-400">
+              Read-Only X-Ray Mode Active
+            </Text>
+          </View>
+          <Text className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+            {`Inspecting external wallet ${xrayOwner.slice(0, 6)}...${xrayOwner.slice(-4)}. Live Mainnet swaps are disabled in X-Ray mode to prevent signing mismatched positions.`}
+          </Text>
+        </Card>
+      ) : null}
+
       {/* Mode Banner */}
       <Card className="gap-2.5 p-4">
         <View className="flex-row items-center justify-between gap-2">
@@ -205,8 +352,8 @@ export function ExitFlowScreen() {
         </View>
         <Text className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
           {isDryRunMode
-            ? `Cluster is ${asciiUpper(chain.replace('solana:', ''))} or wallet holds 0 real ${symbol}. Dry-Run Exit executes real Mobile Wallet Adapter signing so judges and Fake Wallet testers can verify end-to-end exit authorization safely without Mainnet swap errors.`
-            : 'Live Mainnet Jupiter v1 route assembled by the Exit Alarm Worker and signed locally with Mobile Wallet Adapter.'}
+            ? `Cluster is ${asciiUpper(chain.replace('solana:', ''))}, X-Ray mode is active, or wallet holds 0 real ${symbol}. Dry-Run Exit executes real Mobile Wallet Adapter signing so judges and Fake Wallet testers can verify end-to-end exit authorization safely without Mainnet swap errors.`
+            : 'Live Mainnet Jupiter v1 route assembled by the Exit Alarm Worker, verified locally by TxGuard, and signed with Mobile Wallet Adapter.'}
         </Text>
       </Card>
 
@@ -234,14 +381,38 @@ export function ExitFlowScreen() {
             {`${formatTokenBalance(displayUiAmount)} ${symbol}`}
           </Text>
         </View>
-        {priceUsd > 0 ? (
+        {effectivePriceUsd > 0 ? (
           <View className="flex-row items-center justify-between">
             <Text className="text-xs text-neutral-500 dark:text-neutral-400">Spot Price</Text>
             <Text className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-              {formatPriceUsd(priceUsd)}
+              {formatPriceUsd(effectivePriceUsd)}
             </Text>
           </View>
         ) : null}
+
+        {/* Seeker Pro Turbo Priority Exit */}
+        <View className="mt-1 flex-row items-center justify-between border-t border-neutral-200/70 pt-3 dark:border-neutral-800">
+          <View className="flex-1 pr-3">
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons color={isSeekerPro ? '#22C55E' : '#9CA3AF'} name="flash" size={14} />
+              <Text className="text-xs font-bold text-neutral-900 dark:text-white">
+                Seeker Pro Turbo Priority Exit
+              </Text>
+            </View>
+            <Text className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+              {isSeekerPro
+                ? 'Boosts Jupiter priority fee cap for faster rug-pull landing.'
+                : 'Verify Seeker Genesis Token (SGT) in Settings to unlock Turbo priority fees.'}
+            </Text>
+          </View>
+          <Switch
+            disabled={!isSeekerPro}
+            onValueChange={setTurboEnabled}
+            thumbColor={activeTurbo ? '#22C55E' : '#9CA3AF'}
+            trackColor={{ false: '#374151', true: '#22C55E55' }}
+            value={activeTurbo}
+          />
+        </View>
       </Card>
 
       {/* Jupiter Quote Summary */}
@@ -264,7 +435,7 @@ export function ExitFlowScreen() {
             <View className="flex-row items-center justify-between">
               <Text className="text-xs text-neutral-500 dark:text-neutral-400">Price Impact</Text>
               <Text className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-                {`${(quote.priceImpactPct * 100).toFixed(3)}%`}
+                {`${Number(quote.priceImpactPct).toFixed(3)}%`}
               </Text>
             </View>
             <View className="flex-row items-center justify-between">
@@ -279,6 +450,33 @@ export function ExitFlowScreen() {
                 {quote.routeLabels.length > 0 ? quote.routeLabels.join(' → ') : 'Jupiter Direct'}
               </Text>
             </View>
+
+            {/* Local TxGuard Verification Status */}
+            {txGuard ? (
+              txGuard.ok ? (
+                <View className="mt-1 flex-row items-center gap-1.5 rounded-lg border border-green-500/40 bg-green-500/10 px-3 py-2">
+                  <Ionicons color="#22C55E" name="shield-checkmark" size={16} />
+                  <Text className="text-xs font-bold text-green-600 dark:text-green-400">
+                    ✓ TxGuard Verified
+                  </Text>
+                  <Text className="ml-auto text-[11px] text-neutral-500 dark:text-neutral-400">
+                    {`${txGuard.programIds.length} allowlisted program(s)`}
+                  </Text>
+                </View>
+              ) : (
+                <View className="mt-1 gap-1 rounded-lg border border-red-500/50 bg-red-500/10 px-3 py-2.5">
+                  <View className="flex-row items-center gap-1.5">
+                    <Ionicons color="#EF4444" name="warning" size={16} />
+                    <Text className="text-xs font-bold text-red-500">✕ TxGuard Blocked</Text>
+                  </View>
+                  {txGuard.reasons.map((reason, idx) => (
+                    <Text key={idx} className="text-[11px] text-red-600 dark:text-red-300">
+                      {`• ${reason}`}
+                    </Text>
+                  ))}
+                </View>
+              )
+            ) : null}
           </View>
         ) : quoteQuery.isError ? (
           <Text className="text-xs text-amber-500">
@@ -296,7 +494,7 @@ export function ExitFlowScreen() {
         </WalletUiConnectButton>
       ) : isLiveMainnetSwap && quote?.swapTransaction ? (
         <Button
-          isDisabled={submitting}
+          isDisabled={submitting || Boolean(txGuard && !txGuard.ok)}
           onPress={() => void handleMainnetJupiterExit()}
           size="lg"
           variant="danger"
@@ -367,15 +565,29 @@ export function ExitFlowScreen() {
               {resultState.signature}
             </Text>
           </View>
-          {resultState.explorerUrl ? (
+          <View className="flex-row gap-2">
+            {resultState.explorerUrl ? (
+              <Button
+                className="flex-1"
+                onPress={() => void Linking.openURL(resultState.explorerUrl!)}
+                size="sm"
+                variant="outline"
+              >
+                <Button.Label>View on Solscan</Button.Label>
+              </Button>
+            ) : null}
             <Button
-              onPress={() => void Linking.openURL(resultState.explorerUrl!)}
+              className="flex-1"
+              onPress={() => void handleShareExitProof()}
               size="sm"
               variant="outline"
             >
-              <Button.Label>View on Solana Explorer</Button.Label>
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons color={tintColor} name="share-social-outline" size={15} />
+                <Button.Label>Share Exit Proof</Button.Label>
+              </View>
             </Button>
-          ) : null}
+          </View>
         </Card>
       ) : null}
 
