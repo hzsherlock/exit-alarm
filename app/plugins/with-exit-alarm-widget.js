@@ -1,6 +1,12 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { withAndroidManifest, withAppBuildGradle, withDangerousMod, withMainApplication } = require('expo/config-plugins')
+const {
+  withAndroidManifest,
+  withAppBuildGradle,
+  withDangerousMod,
+  withGradleProperties,
+  withMainApplication,
+} = require('expo/config-plugins')
 
 function withExitAlarmWidget(config) {
   // 1. Copy native Kotlin widgets, WorkManager background monitor & XML resources into android/app/src/main
@@ -43,6 +49,15 @@ function withExitAlarmWidget(config) {
           '-keep class com.exitalarm.app.ExitAlarmWidgetProvider { *; }',
           '-keep class com.exitalarm.app.ExitAlarmPanicWidgetProvider { *; }',
           '-keep class com.exitalarm.app.ExitAlarmWidgetPackage { *; }',
+          '-keep class androidx.work.** { *; }',
+          '-keep class * extends androidx.work.Worker { *; }',
+          '-keep class * extends androidx.work.ListenableWorker { *; }',
+          '-keep class * extends androidx.work.InputMerger { *; }',
+          '-keep class * extends androidx.room.RoomDatabase { *; }',
+          '-keep class androidx.room.** { *; }',
+          '-keep class * implements androidx.startup.Initializer { *; }',
+          '-keep class androidx.startup.** { *; }',
+          '-keep class com.solana.mobilewalletadapter.** { *; }',
         ]
         const missingRules = requiredRules.filter((rule) => !current.includes(rule))
         if (missingRules.length > 0) {
@@ -191,6 +206,23 @@ function withExitAlarmWidget(config) {
     }
 
     modConfig.modResults.contents = contents
+    return modConfig
+  })
+
+  // 5. Ensure R8 minification stays enabled on fresh Expo prebuilds
+  config = withGradleProperties(config, (modConfig) => {
+    const existing = modConfig.modResults.find(
+      (item) => item.type === 'property' && item.key === 'android.enableMinifyInReleaseBuilds',
+    )
+    if (existing) {
+      existing.value = 'true'
+    } else {
+      modConfig.modResults.push({
+        type: 'property',
+        key: 'android.enableMinifyInReleaseBuilds',
+        value: 'true',
+      })
+    }
     return modConfig
   })
 

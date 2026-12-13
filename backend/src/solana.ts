@@ -22,8 +22,9 @@ interface RpcResponse<T> {
 }
 
 const FALLBACK_MAINNET_RPCS = [
+  'https://api.mainnet.solana.com',
   'https://api.mainnet-beta.solana.com',
-  'https://solana.drpc.org',
+  'https://solana-rpc.publicnode.com',
 ]
 
 async function rpcCall<T>(rpcUrls: string[], method: string, params: unknown[]): Promise<T> {
@@ -50,10 +51,7 @@ async function rpcCall<T>(rpcUrls: string[], method: string, params: unknown[]):
       if (!res.ok) {
         const snippet = (await res.text().catch(() => '')).slice(0, 120)
         lastError = new Error(`Solana RPC HTTP ${res.status} (${rpcUrl}): ${snippet}`)
-        if (res.status === 403 || res.status === 429 || res.status >= 500) {
-          continue
-        }
-        throw lastError
+        continue
       }
 
       const json = (await res.json()) as RpcResponse<T>

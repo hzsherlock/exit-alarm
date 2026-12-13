@@ -91,7 +91,7 @@ export function AlertsScreen() {
       const ownerKey = account?.address.toString() ?? 'demo-watchlist'
       configureAndroidBackgroundMonitor({
         owner: ownerKey,
-        demoMode,
+        demoMode: demoMode || !account,
         enabled: true,
       })
       const topToken = tokens[0]
@@ -211,7 +211,7 @@ export function AlertsScreen() {
               updateAlertRules({ enabled })
               configureAndroidBackgroundMonitor({
                 owner: account?.address.toString() ?? 'demo-watchlist',
-                demoMode,
+                demoMode: demoMode || !account,
                 enabled,
               })
             }}

@@ -39,6 +39,7 @@ class ExitAlarmBackgroundWorker(
       .trimEnd('/')
     val owner = (prefs.getString(KEY_OWNER, "") ?: "").trim()
     val demoMode = prefs.getBoolean(KEY_DEMO_MODE, true)
+    val effectiveDemoMode = demoMode || owner.isEmpty() || owner == "demo-watchlist"
     val lastSeenAlertId = prefs.getString(KEY_LAST_ALERT_ID, "") ?: ""
 
     var statusNote = "ok"
@@ -75,7 +76,7 @@ class ExitAlarmBackgroundWorker(
                   body = body,
                   riskScore = riskScore,
                   priceUsd = priceUsd,
-                  demoMode = demoMode,
+                  demoMode = effectiveDemoMode,
                 )
 
                 prefs.edit().putString(KEY_LAST_ALERT_ID, alertId).apply()
@@ -87,7 +88,7 @@ class ExitAlarmBackgroundWorker(
       }
 
       // 2. Refresh 4x2 Android Home-Screen Widget in background even while app is closed
-      val portfolioUrl = if (!demoMode && owner.isNotEmpty()) {
+      val portfolioUrl = if (!effectiveDemoMode) {
         val encodedOwner = URLEncoder.encode(owner, "UTF-8")
         "$apiBase/portfolio?owner=$encodedOwner"
       } else {
@@ -139,7 +140,7 @@ class ExitAlarmBackgroundWorker(
           .putString(ExitAlarmWidgetProvider.KEY_UPDATED_AT, nowLabel)
           .putString(ExitAlarmWidgetProvider.KEY_TOP_MINT, topMint)
           .putInt(ExitAlarmWidgetProvider.KEY_CRITICAL_COUNT, criticalCount)
-          .putBoolean(ExitAlarmWidgetProvider.KEY_DEMO_MODE, demoMode)
+          .putBoolean(ExitAlarmWidgetProvider.KEY_DEMO_MODE, effectiveDemoMode)
           .apply()
 
         ExitAlarmWidgetProvider.refreshAll(applicationContext)

@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react'
 import { address, type Address } from '@solana/kit'
 import { useQuery } from '@tanstack/react-query'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
+import { fallbackMainnetRpc, mainnetRpc } from '@/features/wallet/data-access/mainnet-rpc'
 import {
   analyzeWalletPortfolio,
   fetchDemoWatchlistPortfolio,
@@ -112,6 +113,22 @@ export async function readDeviceWalletHoldings(
   }
 }
 
+async function readHoldingsWithDeviceFallback(
+  primaryRpc: ReturnType<typeof useMobileWallet>['client']['rpc'],
+  ownerAddress: Address,
+) {
+  const candidates = [primaryRpc, fallbackMainnetRpc, mainnetRpc]
+  let lastError: unknown = null
+  for (const rpc of candidates) {
+    try {
+      return await readDeviceWalletHoldings(rpc, ownerAddress)
+    } catch (err) {
+      lastError = err
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('All device Solana RPC endpoints failed.')
+}
+
 export function useExitAlarmPortfolio(demoMode: boolean, xrayOwnerOverride?: string | null) {
   const { account, chain, client } = useMobileWallet()
   const storeXrayOwner = useStore($xrayOwner)
@@ -128,14 +145,23 @@ export function useExitAlarmPortfolio(demoMode: boolean, xrayOwnerOverride?: str
     staleTime: 30_000,
     queryFn: async () => {
       if (activeXray && isValidSolanaAddressClient(activeXray)) {
-        return fetchWalletPortfolioViaWorker(activeXray, chain)
+        try {
+          const holdings = await readHoldingsWithDeviceFallback(fallbackMainnetRpc, address(activeXray))
+          return await analyzeWalletPortfolio({
+            owner: activeXray,
+            solBalance: holdings.solBalance,
+            tokens: holdings.tokens,
+          })
+        } catch {
+          return await fetchWalletPortfolioViaWorker(activeXray, chain)
+        }
       }
       if (demoMode || !account) {
         return fetchDemoWatchlistPortfolio()
       }
 
       try {
-        const holdings = await readDeviceWalletHoldings(client.rpc, account.address)
+        const holdings = await readHoldingsWithDeviceFallback(client.rpc, account.address)
         return await analyzeWalletPortfolio({
           owner: account.address.toString(),
           solBalance: holdings.solBalance,
@@ -168,13 +194,24 @@ export function useLiveMintBalance(mint: string, enabled = true) {
     queryFn: async () => {
       if (!account) return null
       try {
-        const res = await client.rpc
-          .getTokenAccountsByOwner(
-            account.address,
-            { mint: address(mint) },
-            { encoding: 'jsonParsed', commitment: 'confirmed' },
-          )
-          .send()
+        let res
+        try {
+          res = await client.rpc
+            .getTokenAccountsByOwner(
+              account.address,
+              { mint: address(mint) },
+              { encoding: 'jsonParsed', commitment: 'confirmed' },
+            )
+            .send()
+        } catch {
+          res = await fallbackMainnetRpc
+            .getTokenAccountsByOwner(
+              account.address,
+              { mint: address(mint) },
+              { encoding: 'jsonParsed', commitment: 'confirmed' },
+            )
+            .send()
+        }
 
         let totalRaw = 0n
         let totalUi = 0

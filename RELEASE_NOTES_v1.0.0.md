@@ -7,13 +7,14 @@
 ---
 
 ## Download & Cryptographic Integrity
-- **APK File:** `app-release.apk` (Android `arm64-v8a`, standalone Hermes + R8 release build, **45.80 MB** / `48,026,218` bytes, `versionCode: 3`)
-- **APK File SHA-256:** `84F54CE8B172B3F8AD36F3F391901BBD2E4CFC9887A44252AD16F252B0FFB015`
+- **Direct Download (GitHub Release `v1.0.0`):** https://github.com/hzsherlock/exit-alarm/releases/download/v1.0.0/app-release.apk
+- **APK File:** `app-release.apk` (Android `arm64-v8a`, standalone Hermes + R8 release build, **46.02 MB** / `48,259,369` bytes, `versionCode: 3`)
+- **APK File SHA-256:** `0757D9CCE69201BAA807277E2D97AE4703A91729C93CE626FF18ED98B57F9698`
 - **Release Signing Certificate (`apksigner`):** `CN=Exit Alarm, OU=Solana Mobile, O=Ihsan Eymen Biltekin, L=Mersin, ST=Mersin, C=TR`
 - **Release Cert SHA-256 (Matches Live `assetlinks.json`):** `32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E`
 - **Verified MWA Asset Links:** https://exit-alarm-api.exit-alarm-eymen.workers.dev/.well-known/assetlinks.json
 - **In-Memory Secret-Leak Audit:** **0 / 1,280** APK ZIP entries (Hermes bundle + DEX + native libs)
-- **Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev (Worker Version `9804f1e2-2256-4fbd-980c-8a42a65ab402`)
+- **Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev (Worker Version `81e1f561-f4fb-4fd8-af95-eb31ead97c87`)
 
 ---
 

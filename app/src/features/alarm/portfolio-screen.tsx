@@ -58,8 +58,8 @@ const XRAY_PRESETS = [
     address: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU',
   },
   {
-    label: 'Solana / BONK Active',
-    address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM',
+    label: 'Solana DeFi / Whale Active',
+    address: 'AVzP2GeRmqGphJsMxWoqjpUifPpCret7LqWhD8NWQK49',
   },
 ] as const
 
@@ -170,10 +170,10 @@ export function ExitAlarmPortfolioScreen() {
   useEffect(() => {
     configureAndroidBackgroundMonitor({
       owner: account?.address.toString() ?? 'demo-watchlist',
-      demoMode,
+      demoMode: demoMode || !account,
       enabled: alertRules.enabled,
     })
-  }, [account?.address, demoMode, alertRules.enabled])
+  }, [account, demoMode, alertRules.enabled])
 
   async function handlePasteAndScan() {
     const raw = await getAndroidClipboardText()

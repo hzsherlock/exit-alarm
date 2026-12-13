@@ -2,10 +2,10 @@
 
 **Audit Date:** 2026-12-13  
 **Auditor Role:** Solana Mobile "Long Tail: Seeker Mobile Apps (CoinGecko API)" Technical Reviewer  
-**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**45.80 MB** / `48,026,218` bytes, `arm64-v8a`, `v1.0.0`, `versionCode: 3`)  
-**APK File SHA-256:** `84F54CE8B172B3F8AD36F3F391901BBD2E4CFC9887A44252AD16F252B0FFB015`  
+**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**46.02 MB** / `48,259,369` bytes, `arm64-v8a`, `v1.0.0`, `versionCode: 3`)  
+**APK File SHA-256:** `0757D9CCE69201BAA807277E2D97AE4703A91729C93CE626FF18ED98B57F9698`  
 **Release Certificate SHA-256 (`apksigner`):** `32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E`  
-**Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev (Version ID `9804f1e2-2256-4fbd-980c-8a42a65ab402`)  
+**Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev (Version ID `81e1f561-f4fb-4fd8-af95-eb31ead97c87`)  
 **Live Digital Asset Links:** https://exit-alarm-api.exit-alarm-eymen.workers.dev/.well-known/assetlinks.json
 
 ---
@@ -56,7 +56,7 @@ Every single entry (`1,280 / 1,280`) inside `app-release.apk` was streamed in me
 
 ## 2. Live Cloudflare Worker Production Verification (`v1.0.0`)
 
-Verified live against `https://exit-alarm-api.exit-alarm-eymen.workers.dev` (Version ID `9804f1e2-2256-4fbd-980c-8a42a65ab402`):
+Verified live against `https://exit-alarm-api.exit-alarm-eymen.workers.dev` (Version ID `81e1f561-f4fb-4fd8-af95-eb31ead97c87`):
 
 | Endpoint | HTTP | Live Production Output Verified |
 | :--- | :---: | :--- |
@@ -90,3 +90,4 @@ Verified live against `https://exit-alarm-api.exit-alarm-eymen.workers.dev` (Ver
 2. **Mainnet `programType='demo-watchlist'` Override Bug in `token-detail-screen.tsx` & `radar-screen.tsx`:** Removed hardcoded `'demo-watchlist'` fallback on navigation params so connected Mainnet holders scanning or tapping tokens can execute live Jupiter swaps automatically.
 3. **Price Floor Cap & Sync Wiring in `token-detail-screen.tsx`:** Connected `-15% / -25% / -40% / Off` buttons to `handleSetPriceFloor` to enforce Seeker Pro (`30`) vs Standard (`5`) caps and sync floors to the Worker `/register` endpoint.
 4. **Release Signing Env-Var Parsing Trap Caught by `apksigner`:** Initial PowerShell regex loader missed `keystore.env` inheritance and signed with `CN=Android Debug`. Caught immediately by `apksigner verify --print-certs`, fixed to explicit `Split('=', 2)` + `Set-Item Env:` loader, re-assembled signed APK, and verified `CN=Exit Alarm` with `100%` `assetlinks.json` SHA-256 parity.
+5. **Post-Audit `fix(v1.0.0)` Hardening (R8 WorkManager/MWA ProGuard, `effectiveDemoMode`, Multi-RPC & Share-Sheet Dedup):** Added explicit R8 keep rules for `androidx.work.**`, `androidx.room.**`, `androidx.startup.**`, and `com.solana.mobilewalletadapter.**` (backported into `app/plugins/with-exit-alarm-widget.js` alongside `android.enableMinifyInReleaseBuilds=true`), hardened `ExitAlarmBackgroundWorker.kt` with `effectiveDemoMode`, upgraded Worker & mobile client to Multi-RPC fallback (`api.mainnet.solana.com` / `publicnode`), added a 2-second Share-Sheet duplicate-intent guard in `_layout.tsx`, and guarded `.skr`/SGT queries against `SYSTEM_PLACEHOLDER`.

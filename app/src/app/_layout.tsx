@@ -4,7 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import * as Notifications from 'expo-notifications'
 import { useRouter } from 'expo-router'
 import { Tabs } from 'expo-router/js-tabs'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { AppState, DeviceEventEmitter } from 'react-native'
 
 import { extractSolanaMintFromText } from '@/features/alarm/api-client'
@@ -27,6 +27,7 @@ export default function Layout() {
 function AppTabs() {
   const { backgroundColor, isDark, mutedColor, tintColor } = useTheme()
   const router = useRouter()
+  const lastSharedRef = useRef<{ mint: string; at: number } | null>(null)
 
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
@@ -64,6 +65,12 @@ function AppTabs() {
     const handleSharedText = (rawText: string) => {
       const mint = extractSolanaMintFromText(rawText)
       if (!mint) return
+      const now = Date.now()
+      if (lastSharedRef.current && lastSharedRef.current.mint === mint && now - lastSharedRef.current.at < 2000) {
+        clearAndroidSharedIntentText()
+        return
+      }
+      lastSharedRef.current = { mint, at: now }
       clearAndroidSharedIntentText()
       router.push({
         pathname: '/token/[mint]',
