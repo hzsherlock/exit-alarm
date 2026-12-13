@@ -8,6 +8,7 @@
 
 ## Download & Cryptographic Integrity
 - **Direct Download (GitHub Release `v1.0.0`):** https://github.com/hzsherlock/exit-alarm/releases/download/v1.0.0/app-release.apk
+- **Demo Video (`v1.0.0`, 2m 20s Live on Xiaomi 13 Ultra + Phantom Mainnet):** https://youtu.be/vY7DHZXKNhw
 - **APK File:** `app-release.apk` (Android `arm64-v8a`, standalone Hermes + R8 release build, **46.02 MB** / `48,259,369` bytes, `versionCode: 3`)
 - **APK File SHA-256:** `0757D9CCE69201BAA807277E2D97AE4703A91729C93CE626FF18ED98B57F9698`
 - **Release Signing Certificate (`apksigner`):** `CN=Exit Alarm, OU=Solana Mobile, O=Ihsan Eymen Biltekin, L=Mersin, ST=Mersin, C=TR`
