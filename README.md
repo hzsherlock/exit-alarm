@@ -50,21 +50,21 @@ flowchart LR
   Cron --> KV
 ```
 
-- **Zero Secrets in Mobile App:** `COINGECKO_API_KEY` lives exclusively as an encrypted Cloudflare Worker secret (`secret_text`). The Release Keystore (`exit-alarm-release.jks`) lives outside the repository. Every `v1.0.0` APK entry (**0 / 1,280** ZIP/DEX/Hermes entries) is verified clean in [AUDIT.md](./AUDIT.md).
+- **Zero Secrets in Mobile App:** `COINGECKO_API_KEY` lives exclusively as an encrypted Cloudflare Worker secret (`secret_text`). The Release Keystore (`exit-alarm-release.jks`) lives outside the repository. Every `v1.1.0` APK entry (**0 / 1,283** ZIP/DEX/Hermes entries) is verified clean in [AUDIT.md](./AUDIT.md).
 - **SIWS Session Auth & Input Hardening:** Alert registration (`POST /register`), alert history (`GET /alerts`), and test alert triggers (`POST /alerts/trigger-test`) require a 7-day SIWS `Authorization: Bearer <token>` bound to the target wallet (`demo-watchlist` remains public for zero-funds testing). `/register` enforces a 16 KB payload limit and strict field whitelisting.
 - **Rate Limiting & KV Resilience:** Public market, quote, and auth endpoints enforce per-IP rate limits (`429`). During transient Cloudflare KV quota exhaustion (`429`), the Worker uses a best-effort, isolate-local in-memory cache as a graceful fallback rather than crashing.
 
 ---
 
-## Release Verification (`v1.0.0` Signed APK)
+## Release Verification (`v1.1.0` Signed APK)
 
-Download: [app-release.apk (`v1.0.0`, `versionCode: 3`, `arm64-v8a`)](https://github.com/hzsherlock/exit-alarm/releases/download/v1.0.0/app-release.apk) — see [Release Page](https://github.com/hzsherlock/exit-alarm/releases/tag/v1.0.0), [RELEASE_NOTES_v1.0.0.md](./RELEASE_NOTES_v1.0.0.md), and [AUDIT.md](./AUDIT.md).
+Download: [app-release.apk (`v1.1.0`, `versionCode: 4`, `arm64-v8a`)](https://github.com/hzsherlock/exit-alarm/releases/download/v1.1.0/app-release.apk) — see [Release Page](https://github.com/hzsherlock/exit-alarm/releases/tag/v1.1.0), [RELEASE_NOTES_v1.1.0.md](./RELEASE_NOTES_v1.1.0.md), and [AUDIT.md](./AUDIT.md).
 
 | Field | Value |
 | :--- | :--- |
-| **Version / ABI** | `v1.0.0` (`versionCode: 3`), `arm64-v8a` |
-| **File Size** | `46.02 MB` (`48,259,369` bytes) |
-| **APK File SHA-256** | `0757D9CCE69201BAA807277E2D97AE4703A91729C93CE626FF18ED98B57F9698` |
+| **Version / ABI** | `v1.1.0` (`versionCode: 4`), `arm64-v8a` |
+| **File Size** | `46.03 MB` (`48,268,793` bytes) |
+| **APK File SHA-256** | `EC33954945D3FCD98EB163734E55D401DE54BD8CADE07707974C20C751AD82A3` |
 | **Release Cert SHA-256 (`apksigner`)** | `32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E` |
 | **`assetlinks.json` Parity** | Verified exact match (`com.exitalarm.app`) |
 
@@ -120,7 +120,7 @@ All prices, liquidity reserves, security flags, LP removal events, top-holder co
 
 ## 60-Second Zero-Funds Judge Testing Guide
 
-1. Install the signed `v1.0.0` Release APK and Fake Wallet on Android / Seeker:
+1. Install the signed `v1.1.0` Release APK and Fake Wallet on Android / Seeker:
    ```bash
    npx solana-mobile@latest device install fakewallet
    npx solana-mobile@latest device install ./app-release.apk

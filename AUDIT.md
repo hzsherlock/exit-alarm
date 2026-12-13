@@ -1,11 +1,11 @@
-# Exit Alarm `v1.0.0` — Technical Hackathon Security & Integrity Audit Report
+# Exit Alarm `v1.1.0` — Technical Hackathon Security & Integrity Audit Report
 
 **Audit Date:** 2026-12-13  
 **Scope:** Release APK Integrity, Secret-Leak Scan & Live API Verification  
-**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**46.02 MB** / `48,259,369` bytes, `arm64-v8a`, `v1.0.0`, `versionCode: 3`)  
-**APK File SHA-256:** `0757D9CCE69201BAA807277E2D97AE4703A91729C93CE626FF18ED98B57F9698`  
+**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**46.03 MB** / `48,268,793` bytes, `arm64-v8a`, `v1.1.0`, `versionCode: 4`)  
+**APK File SHA-256:** `EC33954945D3FCD98EB163734E55D401DE54BD8CADE07707974C20C751AD82A3`  
 **Release Certificate SHA-256 (`apksigner`):** `32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E`  
-**Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev (Version ID `81e1f561-f4fb-4fd8-af95-eb31ead97c87`)  
+**Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev (Version ID `52ce610a-07a1-45d6-8383-25432eca5687`)  
 **Live Digital Asset Links:** https://exit-alarm-api.exit-alarm-eymen.workers.dev/.well-known/assetlinks.json
 
 ---
@@ -14,9 +14,9 @@
 
 | # | Audit Pillar | Status | Critical Findings |
 | :-: | :--- | :---: | :--- |
-| **1** | **APK & Git Secret-Leak Scan (Disqualification Rule)** | **PASS** | **0 leaks** across all **1,280 / 1,280** in-memory APK ZIP entries (Hermes bundle, `classes*.dex`, manifest, native libs) for live `COINGECKO_API_KEY`, live Release Keystore password, and all secret patterns. **0** `.jks` / `.env` / `.dev.vars` files tracked in git. |
+| **1** | **APK & Git Secret-Leak Scan (Disqualification Rule)** | **PASS** | **0 leaks** across all **1,283 / 1,283** in-memory APK ZIP entries (Hermes bundle, `classes*.dex`, manifest, native libs) for live `COINGECKO_API_KEY`, live Release Keystore password, and all secret patterns. **0** `.jks` / `.env` / `.dev.vars` files tracked in git. |
 | **2** | **Release Keystore & `assetlinks.json` Cryptographic Parity** | **PASS** | Signed with dedicated 2048-bit RSA Release Keystore (`CN=Exit Alarm, OU=Solana Mobile, O=Ihsan Eymen Biltekin, L=Mersin, ST=Mersin, C=TR`; `CN=Android Debug` absent). `apksigner verify --print-certs` SHA-256 matches live `/.well-known/assetlinks.json` **byte-for-byte**. |
-| **3** | **Pre-Sign `TxGuard` & Backend Forensic Unit Tests** | **PASS** | **26 / 26** backend Vitest tests green (`risk.test.ts` + `routes.test.ts`, incl. 0 `KV.put` on normal reads & KV 429 survival) + **6 / 6** on-device `TxGuard` tests green (`test:tx-guard`, incl. live Jupiter BONK→USDC approval, fee-payer hijack, drainer program, co-signer, and stale quote rejection). |
+| **3** | **Pre-Sign `TxGuard` & Backend Forensic Unit Tests** | **PASS** | **31 / 31** backend Vitest tests green (`risk.test.ts` + `routes.test.ts`, incl. SIWS Bearer auth `401`/`403`, `/register` whitelist + `413`, rate limit `429`, 60m cooldown, 0 `KV.put` on normal reads & KV 429 survival) + **9 / 9** on-device `TxGuard` tests green (`test:tx-guard`, incl. live Jupiter BONK→USDC approval, fee-payer hijack, drainer program, co-signer, stale quote, and System/SPL/CloseAccount drain blocking). |
 | **4** | **Live Cloudflare Worker 7-Endpoint CoinGecko Pro Verification** | **PASS** | Live `/health` (`coingecko-pro`), `/.well-known/assetlinks.json`, `/icon.png` (`1,129` bytes, PNG magic `89 50 4E 47 0D 0A 1A 0A`), `/portfolio?demo=true` (`$241.67` spot / `$209.80` realizable, `2` critical), BONK `rawBalance=1250000000000` -> `/quote` (`23.7725 USDC`, `0.0018%` impact), and `/token/:mint` (`token2022`, `liquidityEvents`, `topSingleWhalePct`) all HTTP 200. |
 | **5** | **CoinGecko Attribution, Dual Widgets & Static Quality** | **PASS** | Clickable `"Data by CoinGecko API"` present on all **6 screens**, both native Kotlin widgets (`4×2` & `2×2`), and notification bodies. `backend` `tsc --noEmit` (`0`), `app` `tsc --noEmit` (`0`), `expo lint` (`0` errors, `0` warnings). |
 
@@ -34,23 +34,23 @@
 - **Exact Parity Match:** **`TRUE`**
 
 ### 1B. 100% In-Memory `.NET ZipArchive` Secret-Leak & Native Integrity Scan
-Every single entry (`1,280 / 1,280`) inside `app-release.apk` was streamed in memory without NTFS extraction collisions:
+Every single entry (`1,283 / 1,283`) inside `app-release.apk` (`v1.1.0`, `versionCode: 4`) was streamed in memory without NTFS extraction collisions:
 
 | Scan Pattern | Matching APK Entries | Verdict |
 | :--- | :---: | :---: |
-| Exact live `COINGECKO_API_KEY` (from local `backend/.dev.vars`) | **0 / 1,280** | **PASS** |
-| Exact live Release Keystore password (from repo-outside `keystore.env`) | **0 / 1,280** | **PASS** |
-| `x-cg-pro-api-key` | **0 / 1,280** | **PASS** |
-| `x-cg-demo-api-key` | **0 / 1,280** | **PASS** |
-| `COINGECKO_API_KEY` | **0 / 1,280** | **PASS** |
-| `CLOUDFLARE_API_TOKEN` | **0 / 1,280** | **PASS** |
-| `pro-api.coingecko.com` | **0 / 1,280** | **PASS** |
-| `exit-alarm-release.jks` | **0 / 1,280** | **PASS** |
-| `127.0.0.1:8787` (stale dev URL) | **0 / 1,280** | **PASS** |
-| `exit-alarm-api.exit-alarm-eymen.workers.dev` (expected prod URL) | **2 / 1,280** | **PASS** |
-| `Data by CoinGecko API` (required attribution) | **4 / 1,280** | **PASS** |
-| `ExitAlarmWidgetProvider` & `ExitAlarmPanicWidgetProvider` (R8 preserved) | **1 / 1,280 each** | **PASS** |
-| `ExitAlarmBackgroundWorker` & `ExitAlarmWidgetModule` (R8 preserved) | **1 / 1,280 each** | **PASS** |
+| Exact live `COINGECKO_API_KEY` (from local `backend/.dev.vars`) | **0 / 1,283** | **PASS** |
+| Exact live Release Keystore password (from repo-outside `keystore.env`) | **0 / 1,283** | **PASS** |
+| `x-cg-pro-api-key` | **0 / 1,283** | **PASS** |
+| `x-cg-demo-api-key` | **0 / 1,283** | **PASS** |
+| `COINGECKO_API_KEY` | **0 / 1,283** | **PASS** |
+| `CLOUDFLARE_API_TOKEN` | **0 / 1,283** | **PASS** |
+| `pro-api.coingecko.com` | **0 / 1,283** | **PASS** |
+| `exit-alarm-release.jks` | **0 / 1,283** | **PASS** |
+| `127.0.0.1:8787` (stale dev URL) | **0 / 1,283** | **PASS** |
+| `exit-alarm-api.exit-alarm-eymen.workers.dev` (expected prod URL) | **2 / 1,283** | **PASS** |
+| `Data by CoinGecko API` (required attribution) | **4 / 1,283** | **PASS** |
+| `ExitAlarmWidgetProvider` & `ExitAlarmPanicWidgetProvider` (R8 preserved) | **1 / 1,283 each** | **PASS** |
+| `ExitAlarmBackgroundWorker` & `ExitAlarmWidgetModule` (R8 preserved) | **1 / 1,283 each** | **PASS** |
 
 ---
 

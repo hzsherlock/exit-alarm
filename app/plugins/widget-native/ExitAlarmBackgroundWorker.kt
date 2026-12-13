@@ -200,7 +200,7 @@ class ExitAlarmBackgroundWorker(
       connectTimeout = 8000
       readTimeout = 8000
       setRequestProperty("Accept", "application/json")
-      setRequestProperty("User-Agent", "ExitAlarm-Android-WorkManager/1.0.0")
+      setRequestProperty("User-Agent", "ExitAlarm-Android-WorkManager/1.1.0")
       if (!bearerToken.isNullOrEmpty()) {
         setRequestProperty("Authorization", "Bearer $bearerToken")
       }
