@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runScheduledMonitor } from '../src/alerts'
 import worker from '../src/index'
+import { resetRateLimitMemory } from '../src/rate-limit'
+import { issueSessionToken } from '../src/seeker'
 import type { Env } from '../src/types'
 
 function createMockKv(): KVNamespace {
@@ -16,6 +18,13 @@ function createMockKv(): KVNamespace {
     },
     async delete(key: string) {
       store.delete(key)
+    },
+    async list(opts?: { prefix?: string }) {
+      const prefix = opts?.prefix ?? ''
+      const keys = Array.from(store.keys())
+        .filter((k) => k.startsWith(prefix))
+        .map((name) => ({ name }))
+      return { keys, list_complete: true, cacheStatus: null }
     },
   } as unknown as KVNamespace
 }
@@ -66,11 +75,12 @@ describe('Worker HTTP routes', () => {
   it('persists alert rules via POST /register and returns them via GET /alerts', async () => {
     const env = makeEnv()
     const owner = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    const { sessionToken } = await issueSessionToken(env, owner)
 
     const regRes = await worker.fetch(
       new Request('https://exit-alarm.test/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
         body: JSON.stringify({
           owner,
           rules: { enabled: true, maxRiskScore: 55, watchedMints: [owner] },
@@ -81,7 +91,9 @@ describe('Worker HTTP routes', () => {
     expect(regRes.status).toBe(200)
 
     const alertRes = await worker.fetch(
-      new Request(`https://exit-alarm.test/alerts?owner=${owner}`),
+      new Request(`https://exit-alarm.test/alerts?owner=${owner}`, {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      }),
       env,
     )
     expect(alertRes.status).toBe(200)
@@ -105,6 +117,7 @@ describe('Worker HTTP routes', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    resetRateLimitMemory()
   })
 
   it('retries upstream HTTP 429 once and succeeds on retry', async () => {
@@ -263,6 +276,8 @@ describe('Worker HTTP routes', () => {
     vi.spyOn(env.ALARM_KV!, 'put').mockRejectedValue(
       new Error('KV PUT failed: 429 Too Many Requests'),
     )
+    const { sessionToken } = await issueSessionToken(env, owner)
+    const authHeaders = { Authorization: `Bearer ${sessionToken}` }
 
     const nonceRes = await worker.fetch(
       new Request('https://exit-alarm.test/seeker/nonce', { method: 'POST' }),
@@ -275,7 +290,7 @@ describe('Worker HTTP routes', () => {
     const regRes = await worker.fetch(
       new Request('https://exit-alarm.test/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           owner,
           rules: { enabled: true, maxRiskScore: 55, watchedMints: [owner] },
@@ -288,7 +303,7 @@ describe('Worker HTTP routes', () => {
     const trigRes = await worker.fetch(
       new Request('https://exit-alarm.test/alerts/trigger-test', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({ owner, symbol: 'BONK', riskScore: 90 }),
       }),
       env,
@@ -296,13 +311,13 @@ describe('Worker HTTP routes', () => {
     expect(trigRes.status).toBe(200)
 
     const alertsRes = await worker.fetch(
-      new Request(`https://exit-alarm.test/alerts?owner=${owner}`),
+      new Request(`https://exit-alarm.test/alerts?owner=${owner}`, { headers: authHeaders }),
       env,
     )
     expect(alertsRes.status).toBe(200)
-    const alertsJson = (await alertsRes.json()) as { alerts: Array<{ symbol: string }> }
+    const alertsJson = (await alertsRes.json()) as { alerts: Array<{ symbol: string; title: string }> }
     expect(alertsJson.alerts.length).toBeGreaterThanOrEqual(1)
-    expect(alertsJson.alerts[0]?.symbol).toBe('BONK')
+    expect(alertsJson.alerts[0]?.title).toContain('[TEST]')
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
@@ -456,6 +471,7 @@ describe('Worker HTTP routes', () => {
     expect(putSpy).not.toHaveBeenCalled()
 
     const stdOwner = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    const stdSession = await issueSessionToken(env, stdOwner)
     const manyMints = [
       'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
       'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm',
@@ -469,7 +485,10 @@ describe('Worker HTTP routes', () => {
     const stdRes = await worker.fetch(
       new Request('https://exit-alarm.test/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${stdSession.sessionToken}`,
+        },
         body: JSON.stringify({ owner: stdOwner, rules: { watchedMints: manyMints } }),
       }),
       env,
@@ -485,6 +504,7 @@ describe('Worker HTTP routes', () => {
     expect(stdBody.registration.rules.watchedMints).toHaveLength(5)
 
     const proOwner = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm'
+    const proSession = await issueSessionToken(env, proOwner)
     await env.ALARM_KV!.put(
       `seeker:verified:${proOwner}`,
       JSON.stringify({ sgtMints: ['SgtMint11111111111111111111111111111111111'], verifiedAt: new Date().toISOString() }),
@@ -492,7 +512,10 @@ describe('Worker HTTP routes', () => {
     const proRes = await worker.fetch(
       new Request('https://exit-alarm.test/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${proSession.sessionToken}`,
+        },
         body: JSON.stringify({ owner: proOwner, rules: { watchedMints: manyMints } }),
       }),
       env,
@@ -519,10 +542,11 @@ describe('Worker HTTP routes', () => {
     ]
 
     for (const owner of owners) {
+      const { sessionToken } = await issueSessionToken(env, owner)
       await worker.fetch(
         new Request('https://exit-alarm.test/register', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
           body: JSON.stringify({ owner, rules: { enabled: true, watchedMints: [mintA, mintB] } }),
         }),
         env,
@@ -744,5 +768,160 @@ describe('Worker HTTP routes', () => {
     const body2 = (await res2.json()) as { liquidityEvents: { supported: boolean; coverageNote: string } }
     expect(body2.liquidityEvents.supported).toBe(false)
     expect(body2.liquidityEvents.coverageNote).toContain('raydium-clmm')
+  })
+
+  it('enforces Bearer auth (401 missing, 403 wrong owner, 200 demo-watchlist) on /register, /alerts, and /alerts/trigger-test', async () => {
+    const env = makeEnv()
+    const ownerA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU'
+    const ownerB = 'AVzP2GeRmqGphJsMxWoqjpUifPpCret7LqWhD8NWQK49'
+    const { sessionToken: tokenA } = await issueSessionToken(env, ownerA)
+
+    // Missing token -> 401
+    expect(
+      (
+        await worker.fetch(
+          new Request('https://exit-alarm.test/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ owner: ownerA, rules: { enabled: false } }),
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(401)
+    expect(
+      (await worker.fetch(new Request(`https://exit-alarm.test/alerts?owner=${ownerA}`), env)).status,
+    ).toBe(401)
+    expect(
+      (
+        await worker.fetch(
+          new Request('https://exit-alarm.test/alerts/trigger-test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ owner: ownerA, reason: 'phishing' }),
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(401)
+
+    // Wrong owner token -> 403
+    expect(
+      (
+        await worker.fetch(
+          new Request('https://exit-alarm.test/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
+            body: JSON.stringify({ owner: ownerB, rules: { enabled: false } }),
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await worker.fetch(
+          new Request(`https://exit-alarm.test/alerts?owner=${ownerB}`, {
+            headers: { Authorization: `Bearer ${tokenA}` },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(403)
+
+    // Real owner trigger-test ignores phishing reason/symbol and rate-limits repeat call (429)
+    const okTrig = await worker.fetch(
+      new Request('https://exit-alarm.test/alerts/trigger-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
+        body: JSON.stringify({ owner: ownerA, symbol: 'SCAM', reason: 'Send funds to evil.com' }),
+      }),
+      env,
+    )
+    expect(okTrig.status).toBe(200)
+    const trigJson = (await okTrig.json()) as { alert: { title: string; reason: string; symbol: string } }
+    expect(trigJson.alert.symbol).toBe('TEST')
+    expect(trigJson.alert.title).toContain('[TEST]')
+    expect(trigJson.alert.reason).not.toContain('evil.com')
+
+    const secondTrig = await worker.fetch(
+      new Request('https://exit-alarm.test/alerts/trigger-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenA}` },
+        body: JSON.stringify({ owner: ownerA }),
+      }),
+      env,
+    )
+    expect(secondTrig.status).toBe(429)
+
+    // Demo watchlist works without token
+    const demoAlerts = await worker.fetch(
+      new Request('https://exit-alarm.test/alerts?owner=demo-watchlist'),
+      env,
+    )
+    expect(demoAlerts.status).toBe(200)
+  })
+
+  it('whitelists and sanitizes /register rules and rejects oversized (>16KB) payloads', async () => {
+    const env = makeEnv()
+    const owner = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo'
+    const { sessionToken } = await issueSessionToken(env, owner)
+
+    const res = await worker.fetch(
+      new Request('https://exit-alarm.test/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+        body: JSON.stringify({
+          owner,
+          expoPushToken: 'not-a-valid-token',
+          rules: {
+            enabled: 'yes',
+            maxRiskScore: 999,
+            liquidityDropPct: 'abc',
+            priceDrop1hPct: -50,
+            topHolderDropPct: 2,
+            mutedMints: ['bad-mint', owner, owner],
+            evilInjectedField: 'should-be-dropped',
+          },
+        }),
+      }),
+      env,
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      registration: { expoPushToken?: string; rules: Record<string, unknown> }
+    }
+    expect(body.registration.expoPushToken).toBeUndefined()
+    expect(body.registration.rules.enabled).toBe(true)
+    expect(body.registration.rules.maxRiskScore).toBe(100)
+    expect(body.registration.rules.liquidityDropPct).toBe(40)
+    expect(body.registration.rules.priceDrop1hPct).toBe(5)
+    expect(body.registration.rules.mutedMints).toEqual([owner])
+    expect(body.registration.rules.evilInjectedField).toBeUndefined()
+
+    const hugeRes = await worker.fetch(
+      new Request('https://exit-alarm.test/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+        body: JSON.stringify({ owner, padding: 'x'.repeat(20_000) }),
+      }),
+      env,
+    )
+    expect(hugeRes.status).toBe(413)
+  })
+
+  it('returns 429 when rate limiter rejects a request', async () => {
+    const limitedEnv = makeEnv({
+      RATE_LIMITER: {
+        async limit() {
+          return { success: false }
+        },
+      },
+    })
+    const res = await worker.fetch(
+      new Request('https://exit-alarm.test/token/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'),
+      limitedEnv,
+    )
+    expect(res.status).toBe(429)
   })
 })

@@ -13,6 +13,7 @@ const KEY_SEEKER_PRO = 'alarm:seekerProVerified'
 const KEY_SEEKER_PRO_MAP = 'alarm:seekerProByWallet'
 const KEY_EXIT_RECEIPTS = 'alarm:savedExitReceipts'
 const KEY_ACTIVE_OWNER = 'alarm:activeOwner'
+const KEY_AUTH_TOKENS = 'alarm:authTokensByWallet'
 
 export const DEFAULT_ALERT_RULES: AlertRules = {
   enabled: true,
@@ -25,13 +26,64 @@ export const DEFAULT_ALERT_RULES: AlertRules = {
   watchedMints: [],
 }
 
-const DEFAULT_PROD_API_URL = 'https://exit-alarm-api.exit-alarm-eymen.workers.dev'
+export const DEFAULT_PROD_API_URL = 'https://exit-alarm-api.exit-alarm-eymen.workers.dev'
+
+export function validateApiBaseUrl(rawUrl: string): {
+  ok: boolean
+  normalized: string
+  isCustom: boolean
+  error?: string
+} {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '')
+  if (!trimmed) {
+    return { ok: true, normalized: DEFAULT_PROD_API_URL, isCustom: false }
+  }
+
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return {
+      ok: false,
+      normalized: trimmed,
+      isCustom: true,
+      error: 'Enter a valid URL starting with https://',
+    }
+  }
+
+  const isLocalDevHost =
+    parsed.hostname === 'localhost' ||
+    parsed.hostname === '127.0.0.1' ||
+    parsed.hostname === '10.0.2.2'
+  const isDevRuntime = typeof __DEV__ !== 'undefined' && __DEV__
+
+  if (parsed.protocol === 'https:') {
+    const normalized = trimmed
+    return { ok: true, normalized, isCustom: normalized !== DEFAULT_PROD_API_URL }
+  }
+  if (parsed.protocol === 'http:' && isDevRuntime && isLocalDevHost) {
+    return { ok: true, normalized: trimmed, isCustom: true }
+  }
+
+  return {
+    ok: false,
+    normalized: trimmed,
+    isCustom: true,
+    error: 'Only https:// endpoints are allowed for security (swap transactions come from this API).',
+  }
+}
 
 function resolveDefaultApiBaseUrl(): string {
   const saved = storage.getString(KEY_API_BASE_URL)?.trim()
-  if (saved) return saved
+  if (saved) {
+    const check = validateApiBaseUrl(saved)
+    if (check.ok) return check.normalized
+  }
   const envUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim()
-  if (envUrl) return envUrl
+  if (envUrl) {
+    const check = validateApiBaseUrl(envUrl)
+    if (check.ok) return check.normalized
+  }
   return DEFAULT_PROD_API_URL
 }
 
@@ -59,6 +111,9 @@ export const $seekerProByWallet = atom<Record<string, boolean>>(
 export const $savedExitReceipts = atom<SavedExitReceipt[]>(
   loadJson<SavedExitReceipt[]>(KEY_EXIT_RECEIPTS, []),
 )
+export const $authTokensByWallet = atom<Record<string, string>>(
+  loadJson<Record<string, string>>(KEY_AUTH_TOKENS, {}),
+)
 export const $xrayOwner = atom<string | null>(null)
 
 export function setDemoMode(enabled: boolean) {
@@ -66,18 +121,46 @@ export function setDemoMode(enabled: boolean) {
   $demoMode.set(enabled)
 }
 
+export function setWalletAuthToken(walletAddress: string, token: string | null) {
+  const addr = walletAddress.trim()
+  if (!addr) return
+  const next = { ...$authTokensByWallet.get() }
+  if (token && token.trim()) {
+    next[addr] = token.trim()
+  } else {
+    delete next[addr]
+  }
+  storage.set(KEY_AUTH_TOKENS, JSON.stringify(next))
+  $authTokensByWallet.set(next)
+}
+
+export function getWalletAuthToken(walletAddress: string | null | undefined): string | null {
+  if (!walletAddress) return null
+  return $authTokensByWallet.get()[walletAddress.trim()] ?? null
+}
+
 export function setApiBaseUrl(url: string) {
-  const normalized = url.trim().replace(/\/+$/, '')
-  storage.set(KEY_API_BASE_URL, normalized)
-  const resolved = normalized || resolveDefaultApiBaseUrl()
+  const validation = validateApiBaseUrl(url)
+  if (!validation.ok) {
+    throw new Error(validation.error || 'Invalid API URL.')
+  }
+  const resolved = validation.normalized
+  storage.set(KEY_API_BASE_URL, resolved === DEFAULT_PROD_API_URL ? '' : resolved)
   $apiBaseUrl.set(resolved)
   if (Platform.OS === 'android') {
     try {
       const activeOwner = storage.getString(KEY_ACTIVE_OWNER)?.trim() || 'demo-watchlist'
+      const authToken = activeOwner === 'demo-watchlist' ? '' : (getWalletAuthToken(activeOwner) ?? '')
       const mod = NativeModules.ExitAlarmWidget as
-        | { configureBackgroundMonitor?: (u: string, o: string, d: boolean, e: boolean) => void }
+        | { configureBackgroundMonitor?: (u: string, o: string, d: boolean, e: boolean, t: string) => void }
         | undefined
-      mod?.configureBackgroundMonitor?.(resolved, activeOwner, $demoMode.get(), $alertRules.get().enabled)
+      mod?.configureBackgroundMonitor?.(
+        resolved,
+        activeOwner,
+        $demoMode.get(),
+        $alertRules.get().enabled,
+        authToken,
+      )
     } catch {
       // Non-fatal on unsupported runtimes
     }

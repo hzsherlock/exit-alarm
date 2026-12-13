@@ -16,7 +16,7 @@ import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 import { executeWalletSignMessage } from '@/features/wallet/util/execute-wallet-sign-message'
 import { formatError } from '@/features/wallet/util/format-error'
-import { fetchExitQuote } from './api-client'
+import { fetchExitQuote, fetchTokenDetail } from './api-client'
 import { $seekerProByWallet, $xrayOwner, prependExitReceipt } from './store'
 import { uiAmountToRawUnitsString, verifySwapTransactionWithTxGuard } from './tx-guard'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
@@ -50,38 +50,41 @@ export function ExitFlowScreen() {
   const isSeekerPro = Boolean(account && (seekerProMap[account.address.toString()] || sgtQuery.data))
 
   const tokenMint = Array.isArray(params.mint) ? params.mint[0] : (params.mint ?? '')
-  const paramSymbol = (Array.isArray(params.symbol) ? params.symbol[0] : params.symbol) || tokenMint.slice(0, 6)
-  const paramDecimals = Number(params.decimals ?? 6) || 6
-  const paramPriceUsd = Number(params.priceUsd ?? 0) || 0
   const paramProgramType = Array.isArray(params.programType) ? params.programType[0] : params.programType
-  const paramRawBalance = Array.isArray(params.rawBalance) ? params.rawBalance[0] : (params.rawBalance ?? '')
-  const parsedParamUiBalance = Number(params.uiBalance ?? 0) || 0
-  const riskScore = Number(params.riskScore ?? 0) || 0
+  const isDemoHint = paramProgramType === 'demo-watchlist'
+
+  const tokenDetailQuery = useQuery({
+    queryKey: ['exit-alarm-token-detail', tokenMint],
+    enabled: Boolean(tokenMint),
+    staleTime: 30_000,
+    queryFn: () => fetchTokenDetail(tokenMint),
+  })
+  const verifiedDetail = tokenDetailQuery.data
 
   const liveBalanceQuery = useLiveMintBalance(
     tokenMint,
-    Boolean(account && !xrayOwner && paramProgramType !== 'demo-watchlist'),
+    Boolean(account && !xrayOwner && !isDemoHint),
   )
   const liveBal = liveBalanceQuery.data
   const hasLivePositive = Boolean(
     liveBal && /^\d+$/.test(liveBal.rawBalance) && BigInt(liveBal.rawBalance) > 0n,
   )
 
-  const effectiveRawBalance = hasLivePositive ? liveBal!.rawBalance : paramRawBalance
-  const effectiveUiBalance = hasLivePositive ? liveBal!.uiBalance : parsedParamUiBalance
-  const effectiveDecimals = hasLivePositive ? liveBal!.decimals : paramDecimals
-  const effectiveProgramType = hasLivePositive ? liveBal!.programType : paramProgramType
+  // Deep-link params (symbol/priceUsd/rawBalance) are untrusted: always resolve from RPC or Worker API
+  const effectiveRawBalance = hasLivePositive ? liveBal!.rawBalance : ''
+  const effectiveUiBalance = hasLivePositive ? liveBal!.uiBalance : 0
+  const effectiveDecimals = hasLivePositive
+    ? liveBal!.decimals
+    : (verifiedDetail?.decimals ?? 6)
   const effectivePriceUsd =
     hasLivePositive && typeof liveBal!.priceUsd === 'number' && liveBal!.priceUsd > 0
       ? liveBal!.priceUsd
-      : paramPriceUsd
-  const symbol = hasLivePositive && liveBal!.symbol ? liveBal!.symbol : paramSymbol
+      : (verifiedDetail?.priceUsd ?? 0)
+  const symbol =
+    (hasLivePositive && liveBal!.symbol) || verifiedDetail?.symbol || tokenMint.slice(0, 6)
+  const riskScore = verifiedDetail?.risk.score ?? 0
 
-  const hasRealBalance =
-    effectiveProgramType !== 'demo-watchlist' &&
-    Boolean(effectiveRawBalance) &&
-    /^\d+$/.test(effectiveRawBalance) &&
-    BigInt(effectiveRawBalance) > 0n
+  const hasRealBalance = !isDemoHint && hasLivePositive
 
   const isMainnet = chain === 'solana:mainnet'
   const isLiveMainnetSwap = isMainnet && hasRealBalance && Boolean(account) && !xrayOwner
@@ -166,7 +169,8 @@ export function ExitFlowScreen() {
     try {
       let activeQuote = quote
       if (!activeQuote.assembledAtMs || Date.now() - activeQuote.assembledAtMs > 12_000) {
-        activeQuote = await fetchExitQuote({
+        const displayedOutUsdc = activeQuote.outAmountUsdc
+        const refreshed = await fetchExitQuote({
           inputMint: tokenMint,
           amount: quoteRawAmount,
           owner: account.address.toString(),
@@ -174,6 +178,14 @@ export function ExitFlowScreen() {
           dryRun: false,
           turbo: activeTurbo,
         })
+        if (displayedOutUsdc > 0 && refreshed.outAmountUsdc < displayedOutUsdc * 0.97) {
+          void quoteQuery.refetch()
+          setStatusError(
+            `Quote output dropped >3% while refreshing ($${displayedOutUsdc.toFixed(2)} -> $${refreshed.outAmountUsdc.toFixed(2)} USDC). Review the updated quote and tap Exit again to confirm.`,
+          )
+          return
+        }
+        activeQuote = refreshed
       }
 
       const guard = verifySwapTransactionWithTxGuard({

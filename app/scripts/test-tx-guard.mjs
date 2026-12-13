@@ -204,3 +204,156 @@ test('Test 6: uiAmountToRawUnitsString BigInt precision', () => {
   assert.equal(large.includes('e'), false)
   assert.equal(large.includes('E'), false)
 })
+
+const ATTACKER = 'AVzP2GeRmqGphJsMxWoqjpUifPpCret7LqWhD8NWQK49'
+const WSOL_MINT = 'So11111111111111111111111111111111111111112'
+const DUMMY_WSOL_ATA = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo'
+const SPL_TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+const ATA_PROGRAM_ID = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
+
+function systemTransferData(lamports) {
+  const buf = new Uint8Array(12)
+  const view = new DataView(buf.buffer)
+  view.setUint32(0, 2, true) // SystemInstruction::Transfer = 2
+  view.setBigUint64(4, BigInt(lamports), true)
+  return buf
+}
+
+test('Test 7: Appended SystemProgram.Transfer SOL drain alongside Jupiter v6 is blocked', () => {
+  const drainTx = buildV0Base64Tx([
+    { programAddress: address(JUPITER_V6_PROGRAM_ID), accounts: [], data: new Uint8Array([1]) },
+    {
+      programAddress: address(SYSTEM_PROGRAM_ID),
+      accounts: [
+        { address: address(TEST_OWNER), role: AccountRole.WRITABLE_SIGNER },
+        { address: address(ATTACKER), role: AccountRole.WRITABLE },
+      ],
+      data: systemTransferData(5_000_000_000n),
+    },
+  ])
+
+  const res = verifySwapTransactionWithTxGuard({
+    swapTransactionBase64: drainTx,
+    expectedOwner: TEST_OWNER,
+    assembledAtMs: Date.now(),
+  })
+
+  assert.equal(res.ok, false)
+  assert.equal(
+    res.reasons.some((r) => r.includes('SystemProgram.Transfer')),
+    true,
+    `Expected SystemProgram.Transfer block reason, got: ${res.reasons.join('; ')}`,
+  )
+  assert.equal(res.decodedTransaction, null)
+})
+
+test('Test 8: Appended SPL Token Transfer, Approve, and TransferChecked drains are blocked', () => {
+  for (const [label, disc] of [
+    ['Transfer', 3],
+    ['Approve', 4],
+    ['SetAuthority', 6],
+    ['TransferChecked', 12],
+  ]) {
+    const drainTx = buildV0Base64Tx([
+      { programAddress: address(JUPITER_V6_PROGRAM_ID), accounts: [], data: new Uint8Array([1]) },
+      {
+        programAddress: address(SPL_TOKEN_PROGRAM_ID),
+        accounts: [
+          { address: address(DUMMY_WSOL_ATA), role: AccountRole.WRITABLE },
+          { address: address(ATTACKER), role: AccountRole.WRITABLE },
+          { address: address(TEST_OWNER), role: AccountRole.READONLY_SIGNER },
+        ],
+        data: new Uint8Array([disc, 1, 0, 0, 0, 0, 0, 0, 0]),
+      },
+    ])
+
+    const res = verifySwapTransactionWithTxGuard({
+      swapTransactionBase64: drainTx,
+      expectedOwner: TEST_OWNER,
+      assembledAtMs: Date.now(),
+    })
+
+    assert.equal(res.ok, false, `Expected SPL Token ${label} to be blocked`)
+    assert.equal(
+      res.reasons.some((r) => r.includes('Top-level SPL Token instruction')),
+      true,
+      `Expected SPL Token block reason for ${label}, got: ${res.reasons.join('; ')}`,
+    )
+  }
+})
+
+test('Test 9: CloseAccount to attacker is blocked, while legitimate WSOL wrap + unwrap passes', () => {
+  const maliciousCloseTx = buildV0Base64Tx([
+    { programAddress: address(JUPITER_V6_PROGRAM_ID), accounts: [], data: new Uint8Array([1]) },
+    {
+      programAddress: address(SPL_TOKEN_PROGRAM_ID),
+      accounts: [
+        { address: address(DUMMY_WSOL_ATA), role: AccountRole.WRITABLE },
+        { address: address(ATTACKER), role: AccountRole.WRITABLE },
+        { address: address(TEST_OWNER), role: AccountRole.READONLY_SIGNER },
+      ],
+      data: new Uint8Array([9]), // CloseAccount
+    },
+  ])
+
+  const closeRes = verifySwapTransactionWithTxGuard({
+    swapTransactionBase64: maliciousCloseTx,
+    expectedOwner: TEST_OWNER,
+    assembledAtMs: Date.now(),
+  })
+  assert.equal(closeRes.ok, false)
+  assert.equal(
+    closeRes.reasons.some((r) => r.includes('CloseAccount')),
+    true,
+    `Expected CloseAccount block reason, got: ${closeRes.reasons.join('; ')}`,
+  )
+
+  const legitWrapTx = buildV0Base64Tx([
+    {
+      programAddress: address(ATA_PROGRAM_ID),
+      accounts: [
+        { address: address(TEST_OWNER), role: AccountRole.WRITABLE_SIGNER },
+        { address: address(DUMMY_WSOL_ATA), role: AccountRole.WRITABLE },
+        { address: address(TEST_OWNER), role: AccountRole.READONLY },
+        { address: address(WSOL_MINT), role: AccountRole.READONLY },
+        { address: address(SYSTEM_PROGRAM_ID), role: AccountRole.READONLY },
+        { address: address(SPL_TOKEN_PROGRAM_ID), role: AccountRole.READONLY },
+      ],
+      data: new Uint8Array([1]), // CreateIdempotent
+    },
+    {
+      programAddress: address(SYSTEM_PROGRAM_ID),
+      accounts: [
+        { address: address(TEST_OWNER), role: AccountRole.WRITABLE_SIGNER },
+        { address: address(DUMMY_WSOL_ATA), role: AccountRole.WRITABLE },
+      ],
+      data: systemTransferData(100_000_000n),
+    },
+    {
+      programAddress: address(SPL_TOKEN_PROGRAM_ID),
+      accounts: [{ address: address(DUMMY_WSOL_ATA), role: AccountRole.WRITABLE }],
+      data: new Uint8Array([17]), // SyncNative
+    },
+    { programAddress: address(JUPITER_V6_PROGRAM_ID), accounts: [], data: new Uint8Array([1]) },
+    {
+      programAddress: address(SPL_TOKEN_PROGRAM_ID),
+      accounts: [
+        { address: address(DUMMY_WSOL_ATA), role: AccountRole.WRITABLE },
+        { address: address(TEST_OWNER), role: AccountRole.WRITABLE_SIGNER },
+        { address: address(TEST_OWNER), role: AccountRole.READONLY_SIGNER },
+      ],
+      data: new Uint8Array([9]), // CloseAccount back to owner
+    },
+  ])
+
+  const legitRes = verifySwapTransactionWithTxGuard({
+    swapTransactionBase64: legitWrapTx,
+    expectedOwner: TEST_OWNER,
+    assembledAtMs: Date.now(),
+  })
+  assert.equal(
+    legitRes.ok,
+    true,
+    `Expected legitimate WSOL wrap+swap+unwrap to pass, got: ${legitRes.reasons.join('; ')}`,
+  )
+})

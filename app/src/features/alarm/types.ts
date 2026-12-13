@@ -262,5 +262,7 @@ export interface SeekerVerifyResult {
   isSeekerPro: boolean
   sgtMints: string[]
   address: string
+  sessionToken?: string
+  expiresAt?: string
   reason?: string
 }

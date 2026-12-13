@@ -38,6 +38,7 @@ class ExitAlarmBackgroundWorker(
     val apiBase = (prefs.getString(KEY_API_BASE_URL, DEFAULT_API_BASE) ?: DEFAULT_API_BASE)
       .trimEnd('/')
     val owner = (prefs.getString(KEY_OWNER, "") ?: "").trim()
+    val authToken = (prefs.getString(KEY_AUTH_TOKEN, "") ?: "").trim()
     val demoMode = prefs.getBoolean(KEY_DEMO_MODE, true)
     val effectiveDemoMode = demoMode || owner.isEmpty() || owner == "demo-watchlist"
     val lastSeenAlertId = prefs.getString(KEY_LAST_ALERT_ID, "") ?: ""
@@ -47,25 +48,37 @@ class ExitAlarmBackgroundWorker(
 
     try {
       // 1. Poll Cloudflare Worker /alerts for new server-side Cron or test rug alerts
-      if (owner.isNotEmpty()) {
+      val canPollOwnerAlerts = owner.isNotEmpty() && (owner == "demo-watchlist" || authToken.isNotEmpty())
+      if (canPollOwnerAlerts) {
         val encodedOwner = URLEncoder.encode(owner, "UTF-8")
-        val alertsJson = httpGetJson("$apiBase/alerts?owner=$encodedOwner")
+        val bearer = if (owner == "demo-watchlist") null else authToken
+        val alertsJson = httpGetJson("$apiBase/alerts?owner=$encodedOwner", bearer)
         if (alertsJson != null) {
           val alertsArr = alertsJson.optJSONArray("alerts")
           if (alertsArr != null && alertsArr.length() > 0) {
-            val latest = alertsArr.optJSONObject(0)
-            if (latest != null) {
-              val alertId = latest.optString("id", "")
-              if (alertId.isNotEmpty() && alertId != lastSeenAlertId) {
-                val mint = latest.optString("mint", "")
-                val symbol = latest.optString("symbol", "TOKEN")
-                val title = latest.optString("title", "RUG ALARM: $symbol")
-                val body = latest.optString(
+            val newestId = alertsArr.optJSONObject(0)?.optString("id", "") ?: ""
+            val unseen = mutableListOf<JSONObject>()
+            val scanLimit = if (lastSeenAlertId.isEmpty()) 1 else minOf(alertsArr.length(), 10)
+            for (i in 0 until scanLimit) {
+              val item = alertsArr.optJSONObject(i) ?: continue
+              val id = item.optString("id", "")
+              if (id.isEmpty() || id == lastSeenAlertId) break
+              unseen.add(item)
+            }
+
+            if (unseen.isNotEmpty()) {
+              val toDisplay = unseen.take(3).reversed()
+              for (alert in toDisplay) {
+                val alertId = alert.optString("id", "")
+                val mint = alert.optString("mint", "")
+                val symbol = alert.optString("symbol", "TOKEN")
+                val title = alert.optString("title", "RUG ALARM: $symbol")
+                val body = alert.optString(
                   "body",
                   "High-risk liquidity or dump signal detected. Tap to Exit to USDC. (Data by CoinGecko API)",
                 )
-                val riskScore = latest.optInt("riskScore", 85)
-                val priceUsd = latest.optDouble("priceUsd", 0.0)
+                val riskScore = alert.optInt("riskScore", 85)
+                val priceUsd = alert.optDouble("priceUsd", 0.0)
 
                 fireNativeRugNotification(
                   context = applicationContext,
@@ -78,10 +91,29 @@ class ExitAlarmBackgroundWorker(
                   priceUsd = priceUsd,
                   demoMode = effectiveDemoMode,
                 )
-
-                prefs.edit().putString(KEY_LAST_ALERT_ID, alertId).apply()
-                statusNote = "alert_fired:$symbol($riskScore)"
               }
+
+              if (unseen.size > 3) {
+                val extraCount = unseen.size - 3
+                fireNativeRugNotification(
+                  context = applicationContext,
+                  alertId = "summary-$newestId",
+                  mint = "",
+                  symbol = "ALERTS",
+                  title = "Exit Alarm: +$extraCount more risk alerts",
+                  body = "Tap to review all ${unseen.size} new alerts detected in the background. (Data by CoinGecko API)",
+                  riskScore = 85,
+                  priceUsd = 0.0,
+                  demoMode = effectiveDemoMode,
+                )
+              }
+
+              if (newestId.isNotEmpty()) {
+                prefs.edit().putString(KEY_LAST_ALERT_ID, newestId).apply()
+              }
+              val latestSymbol = unseen.first().optString("symbol", "TOKEN")
+              val latestScore = unseen.first().optInt("riskScore", 85)
+              statusNote = "alert_fired:$latestSymbol($latestScore)x${unseen.size}"
             }
           }
         }
@@ -162,13 +194,16 @@ class ExitAlarmBackgroundWorker(
     }
   }
 
-  private fun httpGetJson(urlString: String): JSONObject? {
+  private fun httpGetJson(urlString: String, bearerToken: String? = null): JSONObject? {
     val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
       requestMethod = "GET"
       connectTimeout = 8000
       readTimeout = 8000
       setRequestProperty("Accept", "application/json")
       setRequestProperty("User-Agent", "ExitAlarm-Android-WorkManager/1.0.0")
+      if (!bearerToken.isNullOrEmpty()) {
+        setRequestProperty("Authorization", "Bearer $bearerToken")
+      }
     }
     return try {
       val code = conn.responseCode
@@ -295,6 +330,7 @@ class ExitAlarmBackgroundWorker(
     const val PREFS_NAME = "exit_alarm_bg_prefs"
     const val KEY_API_BASE_URL = "api_base_url"
     const val KEY_OWNER = "owner"
+    const val KEY_AUTH_TOKEN = "auth_token"
     const val KEY_DEMO_MODE = "demo_mode"
     const val KEY_ENABLED = "enabled"
     const val KEY_LAST_ALERT_ID = "last_seen_alert_id"

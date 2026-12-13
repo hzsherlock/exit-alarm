@@ -21,8 +21,10 @@ interface RpcResponse<T> {
   error?: { code: number; message: string }
 }
 
+export const DEFAULT_MAINNET_RPC_URL = 'https://api.mainnet.solana.com'
+
 const FALLBACK_MAINNET_RPCS = [
-  'https://api.mainnet.solana.com',
+  DEFAULT_MAINNET_RPC_URL,
   'https://api.mainnet-beta.solana.com',
   'https://solana-rpc.publicnode.com',
 ]
@@ -80,7 +82,7 @@ export async function fetchWalletHoldings(
   const isDevnet = cluster === 'devnet' || cluster === 'solana:devnet'
   const primary = isDevnet
     ? 'https://api.devnet.solana.com'
-    : env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com'
+    : env.SOLANA_RPC_URL || DEFAULT_MAINNET_RPC_URL
   const rpcUrls = isDevnet
     ? [primary]
     : Array.from(new Set([primary, ...FALLBACK_MAINNET_RPCS]))
@@ -194,7 +196,7 @@ export async function inspectMintAccountTraps(
   }
 
   const rpcUrls = Array.from(
-    new Set([env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com', ...FALLBACK_MAINNET_RPCS]),
+    new Set([env.SOLANA_RPC_URL || DEFAULT_MAINNET_RPC_URL, ...FALLBACK_MAINNET_RPCS]),
   )
 
   try {
@@ -292,7 +294,7 @@ export async function inspectMintAccountTraps(
 
 async function fetchLatestConfirmedSlot(env: Env): Promise<number | null> {
   const rpcUrls = Array.from(
-    new Set([env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com', ...FALLBACK_MAINNET_RPCS]),
+    new Set([env.SOLANA_RPC_URL || DEFAULT_MAINNET_RPC_URL, ...FALLBACK_MAINNET_RPCS]),
   )
   try {
     const res = await rpcCall<{ context?: { slot?: number } }>(rpcUrls, 'getLatestBlockhash', [

@@ -251,7 +251,8 @@ export function PanicExitScreen() {
           !activeQuote.assembledAtMs ||
           Date.now() - activeQuote.assembledAtMs > 12_000
         ) {
-          activeQuote = await fetchExitQuote({
+          const displayedOutUsdc = activeQuote?.outAmountUsdc ?? 0
+          const refreshed = await fetchExitQuote({
             inputMint: token.mint,
             amount: rawAmount,
             owner: account.address.toString(),
@@ -259,6 +260,19 @@ export function PanicExitScreen() {
             dryRun: false,
             turbo: isSeekerPro,
           })
+          if (displayedOutUsdc > 0 && refreshed.outAmountUsdc < displayedOutUsdc * 0.97) {
+            failedCount += 1
+            for (const q of quoteQueries) void q.refetch()
+            setBagStates((prev) => ({
+              ...prev,
+              [token.mint]: {
+                status: 'blocked',
+                reason: `Quote dropped >3% during refresh ($${displayedOutUsdc.toFixed(2)} -> $${refreshed.outAmountUsdc.toFixed(2)} USDC). Review updated quote and retry.`,
+              },
+            }))
+            continue
+          }
+          activeQuote = refreshed
         }
 
         const guard = verifySwapTransactionWithTxGuard({

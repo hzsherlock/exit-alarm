@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import {
   appendAlertEvent,
@@ -21,12 +21,19 @@ import {
   resolveDataSource,
 } from './coingecko'
 import { getIconPngBytes } from './icon'
-import { computeExitReality, computeRiskAssessment, uiAmountToRawAmountString } from './risk'
+import { checkRateLimit } from './rate-limit'
+import {
+  buildTokenRiskMetrics,
+  computeExitReality,
+  computeRiskAssessment,
+  uiAmountToRawAmountString,
+} from './risk'
 import {
   fetchSeekerProfile,
   hasVerifiedSeekerPro,
   issueSiwsNonce,
   verifySeekerOwnership,
+  verifySessionToken,
 } from './seeker'
 import {
   DEFAULT_UNKNOWN_TRAP_REPORT,
@@ -117,7 +124,102 @@ app.get('/health', (c) => {
   })
 })
 
+const MAX_REGISTER_BODY_BYTES = 16_384
+const TEST_TRIGGER_COOLDOWN_MS = 60_000
+const MEM_TEST_TRIGGER_AT = new Map<string, number>()
+
+function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  return Math.max(min, Math.min(max, value))
+}
+
+function sanitizeAlertRules(raw: unknown, maxWatchedMints: number): AlertRules {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+
+  const rawWatched = r.watchedMints
+  const watchedMints = Array.isArray(rawWatched)
+    ? Array.from(
+        new Set(
+          rawWatched
+            .filter((m): m is string => typeof m === 'string')
+            .map((m) => m.trim())
+            .filter(isValidSolanaAddress),
+        ),
+      ).slice(0, maxWatchedMints)
+    : undefined
+
+  const rawMuted = r.mutedMints
+  const mutedMints = Array.isArray(rawMuted)
+    ? Array.from(
+        new Set(
+          rawMuted
+            .filter((m): m is string => typeof m === 'string')
+            .map((m) => m.trim())
+            .filter(isValidSolanaAddress),
+        ),
+      ).slice(0, maxWatchedMints)
+    : undefined
+
+  let priceThresholds: Record<string, number> | undefined
+  if (r.priceThresholds && typeof r.priceThresholds === 'object' && !Array.isArray(r.priceThresholds)) {
+    const entries = Object.entries(r.priceThresholds as Record<string, unknown>)
+      .filter(
+        ([mint, val]) =>
+          isValidSolanaAddress(mint) &&
+          typeof val === 'number' &&
+          Number.isFinite(val) &&
+          val > 0 &&
+          val <= 1_000_000_000,
+      )
+      .slice(0, maxWatchedMints)
+    priceThresholds = Object.fromEntries(entries) as Record<string, number>
+  }
+
+  return {
+    enabled: typeof r.enabled === 'boolean' ? r.enabled : DEFAULT_ALERT_RULES.enabled,
+    maxRiskScore: Math.round(clampFinite(r.maxRiskScore, 10, 100, DEFAULT_ALERT_RULES.maxRiskScore)),
+    liquidityDropPct: Math.round(
+      clampFinite(r.liquidityDropPct, 5, 95, DEFAULT_ALERT_RULES.liquidityDropPct),
+    ),
+    priceDrop1hPct: Math.round(
+      clampFinite(r.priceDrop1hPct, 5, 95, DEFAULT_ALERT_RULES.priceDrop1hPct),
+    ),
+    topHolderDropPct: Math.round(
+      clampFinite(r.topHolderDropPct, 1, 95, DEFAULT_ALERT_RULES.topHolderDropPct),
+    ),
+    ...(watchedMints !== undefined ? { watchedMints } : {}),
+    ...(mutedMints !== undefined ? { mutedMints } : {}),
+    ...(priceThresholds !== undefined ? { priceThresholds } : {}),
+  }
+}
+
+function sanitizeExpoPushToken(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (trimmed.length === 0 || trimmed.length > 200) return undefined
+  if (!/^(ExponentPushToken|ExpoPushToken)\[[^\]]+\]$/.test(trimmed)) return undefined
+  return trimmed
+}
+
+async function requireOwnerAuth(
+  c: Context<{ Bindings: Env }>,
+  owner: string,
+): Promise<Response | null> {
+  if (owner === 'demo-watchlist') return null
+  const session = await verifySessionToken(c.env, c.req.header('Authorization'))
+  if (!session) {
+    return c.json({ error: 'Authentication required. Sign in with your wallet (SIWS) first.' }, 401)
+  }
+  if (session.owner !== owner) {
+    return c.json({ error: 'Forbidden: session token does not match target wallet owner.' }, 403)
+  }
+  return null
+}
+
 app.get('/radar', async (c) => {
+  if (!(await checkRateLimit(c, 'radar', 60))) {
+    return c.json({ error: 'Too many requests. Please slow down.' }, 429)
+  }
   const source = resolveDataSource(c.env)
   try {
     const { newPools, trendingPools } = await fetchSolanaRadarPools(c.env)
@@ -285,6 +387,9 @@ async function buildEnrichedPortfolio(params: {
 }
 
 app.post('/portfolio/analyze', async (c) => {
+  if (!(await checkRateLimit(c, 'portfolio', 60))) {
+    return c.json({ error: 'Too many requests. Please slow down.' }, 429)
+  }
   const body = (await c.req.json().catch(() => null)) as {
     owner?: string
     solBalance?: number
@@ -334,6 +439,9 @@ app.post('/portfolio/analyze', async (c) => {
 })
 
 app.get('/portfolio', async (c) => {
+  if (!(await checkRateLimit(c, 'portfolio', 60))) {
+    return c.json({ error: 'Too many requests. Please slow down.' }, 429)
+  }
   const owner = (c.req.query('owner') ?? '').trim()
   const cluster = (c.req.query('cluster') ?? '').trim()
   const demoFlag = c.req.query('demo') === 'true'
@@ -439,6 +547,9 @@ app.get('/portfolio', async (c) => {
 })
 
 app.get('/token/:mint', async (c) => {
+  if (!(await checkRateLimit(c, 'token', 60))) {
+    return c.json({ error: 'Too many requests. Please slow down.' }, 429)
+  }
   const mint = c.req.param('mint').trim()
   if (!isValidSolanaAddress(mint)) {
     return c.json({ error: 'Invalid Solana token mint address.' }, 400)
@@ -473,50 +584,18 @@ app.get('/token/:mint', async (c) => {
       inspectMintAccountTraps(c.env, mint).catch(() => ({ ...DEFAULT_UNKNOWN_TRAP_REPORT })),
     ])
 
-    const sellBuyRatio1h =
-      primaryPool && primaryPool.buys1h > 0 ? primaryPool.sells1h / primaryPool.buys1h : null
-
     const liquidityUsd = primaryPool?.reserveUsd ?? market?.totalReserveUsd ?? 0
 
-    const mintAuthorityActive =
-      info && info.mintAuthority !== 'unknown'
-        ? info.mintAuthority === 'yes'
-        : token2022.program !== 'unknown'
-          ? token2022.rpcMintAuthority !== null
-          : null
-    const freezeAuthorityActive =
-      info && info.freezeAuthority !== 'unknown'
-        ? info.freezeAuthority === 'yes'
-        : token2022.program !== 'unknown'
-          ? token2022.rpcFreezeAuthority !== null
-          : null
-
-    const risk = computeRiskAssessment({
-      mintAuthorityActive,
-      freezeAuthorityActive,
-      top10HolderPct: info?.top10Pct ?? null,
-      liquidityUsd,
-      poolAgeHours: primaryPool?.poolAgeHours ?? null,
-      sellBuyRatio1h,
-      buys1h: primaryPool?.buys1h ?? null,
-      sells1h: primaryPool?.sells1h ?? null,
-      priceChange1hPct: primaryPool?.priceChange1hPct ?? null,
-      gtScore: info?.gtScore ?? null,
-      gtVerified: info ? info.gtVerified : null,
-      isHoneypot: info?.isHoneypot ?? null,
-      developerHoldingPct: info?.developerHoldingPct ?? null,
-      lpRemoved24hUsd: liquidityEvents.supported ? liquidityEvents.removed24hUsd : null,
-      lpRemovals24hCount: liquidityEvents.supported ? liquidityEvents.removals24hCount : null,
-      deployerPulledLiquidity: liquidityEvents.supported
-        ? liquidityEvents.deployerPulledLiquidity
-        : null,
-      permanentDelegateActive: token2022.permanentDelegate !== null,
-      transferHookActive: token2022.transferHookProgram !== null,
-      transferFeeBps: token2022.transferFeeBps,
-      defaultAccountFrozen: token2022.defaultAccountFrozen,
-      nonTransferable: token2022.nonTransferable,
-      topSingleWhalePct: topHolders?.topSingleWhalePct ?? null,
-    })
+    const risk = computeRiskAssessment(
+      buildTokenRiskMetrics({
+        liquidityUsd,
+        primaryPool,
+        info,
+        token2022,
+        liquidityEvents,
+        topSingleWhalePct: topHolders?.topSingleWhalePct ?? null,
+      }),
+    )
 
     const detail: TokenDetailResponse = {
       mint,
@@ -573,18 +652,31 @@ app.get('/token/:mint', async (c) => {
 })
 
 app.post('/register', async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    owner?: string
-    expoPushToken?: string
-    rules?: Partial<AlertRules>
-  } | null
+  const contentLength = Number(c.req.header('content-length') ?? '0')
+  if (Number.isFinite(contentLength) && contentLength > MAX_REGISTER_BODY_BYTES) {
+    return c.json({ error: 'Request payload too large (max 16 KB).' }, 413)
+  }
 
-  const owner = (body?.owner ?? '').trim()
+  const rawText = await c.req.text().catch(() => '')
+  if (rawText.length > MAX_REGISTER_BODY_BYTES) {
+    return c.json({ error: 'Request payload too large (max 16 KB).' }, 413)
+  }
+
+  type RegisterRequestBody = {
+    owner?: unknown
+    expoPushToken?: unknown
+    rules?: unknown
+  }
+  let body: RegisterRequestBody | null = null
+  try {
+    body = rawText ? (JSON.parse(rawText) as RegisterRequestBody) : null
+  } catch {
+    body = null
+  }
+
+  const owner = typeof body?.owner === 'string' ? body.owner.trim() : ''
   if (owner === 'demo-watchlist') {
-    const demoRules: AlertRules = {
-      ...DEFAULT_ALERT_RULES,
-      ...(body?.rules ?? {}),
-    }
+    const demoRules = sanitizeAlertRules(body?.rules, 5)
     return c.json({
       ok: true,
       readOnlyDemo: true,
@@ -603,35 +695,17 @@ app.post('/register', async (c) => {
     return c.json({ error: 'Valid owner Solana public key is required.' }, 400)
   }
 
+  const authError = await requireOwnerAuth(c, owner)
+  if (authError) return authError
+
   const isSeekerPro = await hasVerifiedSeekerPro(c.env, owner)
   const maxWatchedMints = isSeekerPro ? 30 : 5
-
-  const rawWatched = body?.rules?.watchedMints
-  const sanitizedWatchedMints = Array.isArray(rawWatched)
-    ? Array.from(new Set(rawWatched.map((m) => String(m).trim()).filter(isValidSolanaAddress))).slice(
-        0,
-        maxWatchedMints,
-      )
-    : undefined
-
-  let sanitizedPriceThresholds: Record<string, number> | undefined
-  if (body?.rules?.priceThresholds && typeof body.rules.priceThresholds === 'object') {
-    const entries = Object.entries(body.rules.priceThresholds)
-      .filter(([mint, val]) => isValidSolanaAddress(mint) && typeof val === 'number' && Number.isFinite(val) && val > 0)
-      .slice(0, maxWatchedMints)
-    sanitizedPriceThresholds = Object.fromEntries(entries)
-  }
-
-  const rules: AlertRules = {
-    ...DEFAULT_ALERT_RULES,
-    ...(body?.rules ?? {}),
-    ...(sanitizedWatchedMints !== undefined ? { watchedMints: sanitizedWatchedMints } : {}),
-    ...(sanitizedPriceThresholds !== undefined ? { priceThresholds: sanitizedPriceThresholds } : {}),
-  }
+  const rules = sanitizeAlertRules(body?.rules, maxWatchedMints)
+  const expoPushToken = sanitizeExpoPushToken(body?.expoPushToken)
 
   const saved = await saveDeviceRegistration(c.env, {
     owner,
-    expoPushToken: body?.expoPushToken,
+    ...(expoPushToken ? { expoPushToken } : {}),
     rules,
     updatedAt: new Date().toISOString(),
   })
@@ -650,6 +724,9 @@ app.get('/alerts', async (c) => {
   if (owner !== 'demo-watchlist' && !isValidSolanaAddress(owner)) {
     return c.json({ error: 'Valid owner query parameter is required.' }, 400)
   }
+
+  const authError = await requireOwnerAuth(c, owner)
+  if (authError) return authError
 
   const [registration, history] = await Promise.all([
     getDeviceRegistration(c.env, owner),
@@ -680,13 +757,49 @@ app.post('/alerts/trigger-test', async (c) => {
     return c.json({ error: 'Valid owner public key or demo-watchlist is required.' }, 400)
   }
 
-  const mint = (body?.mint ?? '').trim() || DEMO_BASE_MINTS[0].mint
-  const symbol = (body?.symbol ?? '').trim() || 'HIGH-RISK'
-  const riskScore = Math.max(1, Math.min(100, Math.round(Number(body?.riskScore ?? 92))))
-  const priceUsd = Number.isFinite(Number(body?.priceUsd)) ? Number(body?.priceUsd) : 0
-  const reason =
-    (body?.reason ?? '').trim() ||
-    'Liquidity dropped 48% & heavy sell pressure detected by 5-min Worker cron monitor'
+  const authError = await requireOwnerAuth(c, owner)
+  if (authError) return authError
+
+  const rawMint = (body?.mint ?? '').trim()
+  const mint = isValidSolanaAddress(rawMint) ? rawMint : DEMO_BASE_MINTS[0].mint
+  const isDemo = owner === 'demo-watchlist'
+
+  if (!isDemo) {
+    const now = Date.now()
+    const prevMem = MEM_TEST_TRIGGER_AT.get(owner) ?? 0
+    if (now - prevMem < TEST_TRIGGER_COOLDOWN_MS) {
+      return c.json({ error: 'Test alert cooldown active (max 1 per minute per wallet).' }, 429)
+    }
+    const kvThrottle = c.env.ALARM_KV
+      ? await c.env.ALARM_KV.get(`test-rl:${owner}`).catch(() => null)
+      : null
+    if (kvThrottle) {
+      return c.json({ error: 'Test alert cooldown active (max 1 per minute per wallet).' }, 429)
+    }
+    MEM_TEST_TRIGGER_AT.set(owner, now)
+    if (c.env.ALARM_KV) {
+      await c.env.ALARM_KV.put(`test-rl:${owner}`, '1', { expirationTtl: 60 }).catch(() => undefined)
+    }
+  }
+
+  const symbol = isDemo
+    ? String(body?.symbol ?? 'HIGH-RISK')
+        .replace(/[^A-Za-z0-9_-]/g, '')
+        .slice(0, 12) || 'HIGH-RISK'
+    : 'TEST'
+  const riskScore = isDemo
+    ? Math.max(1, Math.min(100, Math.round(Number(body?.riskScore ?? 92))))
+    : 90
+  const priceUsd =
+    isDemo && Number.isFinite(Number(body?.priceUsd)) && Number(body?.priceUsd) >= 0
+      ? Number(body?.priceUsd)
+      : 0
+  const reason = isDemo
+    ? 'Simulated liquidity drop & sell pressure test alert'
+    : '[TEST] User-initiated background alarm verification'
+  const title = isDemo
+    ? `RUG ALARM [TEST]: ${symbol} (${riskScore}/100)`
+    : '[TEST] Exit Alarm Background Check'
 
   const event = {
     id: `srv-${Date.now()}-${mint.slice(0, 6)}`,
@@ -694,8 +807,8 @@ app.post('/alerts/trigger-test', async (c) => {
     mint,
     symbol,
     severity: 'critical' as const,
-    title: `RUG ALARM: ${symbol} (${riskScore}/100)`,
-    body: `${reason}. Tap to Exit to USDC. (${ATTRIBUTION_TEXT})`,
+    title,
+    body: `${reason}. Tap to verify Exit flow. (${ATTRIBUTION_TEXT})`,
     reason,
     riskScore,
     priceUsd,
@@ -722,6 +835,9 @@ app.post('/alerts/trigger-test', async (c) => {
 })
 
 app.post('/quote', async (c) => {
+  if (!(await checkRateLimit(c, 'quote', 20))) {
+    return c.json({ error: 'Too many quote requests. Please wait a moment.' }, 429)
+  }
   const body = (await c.req.json().catch(() => null)) as {
     inputMint?: string
     outputMint?: string
@@ -765,8 +881,11 @@ app.post('/quote', async (c) => {
   }
 })
 
-// Bonus M6: Seeker Genesis Token SIWS + .skr domain profile
-app.post('/seeker/nonce', async (c) => {
+// SIWS Authentication & Seeker Genesis Token + .skr domain profile
+async function handleSiwsNonce(c: Context<{ Bindings: Env }>) {
+  if (!(await checkRateLimit(c, 'auth', 10))) {
+    return c.json({ error: 'Too many authentication requests. Please wait.' }, 429)
+  }
   try {
     const payload = await issueSiwsNonce(c.env)
     return c.json(payload)
@@ -776,9 +895,12 @@ app.post('/seeker/nonce', async (c) => {
       503,
     )
   }
-})
+}
 
-app.post('/seeker/verify', async (c) => {
+async function handleSiwsVerify(c: Context<{ Bindings: Env }>) {
+  if (!(await checkRateLimit(c, 'auth', 10))) {
+    return c.json({ error: 'Too many authentication requests. Please wait.' }, 429)
+  }
   const body = (await c.req.json().catch(() => null)) as {
     address?: string
     nonce?: string
@@ -803,9 +925,17 @@ app.post('/seeker/verify', async (c) => {
     const status = msg.includes('Malformed') || msg.includes('nonce') ? 400 : 503
     return c.json({ error: msg }, status)
   }
-})
+}
+
+app.post('/seeker/nonce', handleSiwsNonce)
+app.post('/auth/nonce', handleSiwsNonce)
+app.post('/seeker/verify', handleSiwsVerify)
+app.post('/auth/verify', handleSiwsVerify)
 
 app.get('/seeker/profile', async (c) => {
+  if (!(await checkRateLimit(c, 'seeker-profile', 30))) {
+    return c.json({ error: 'Too many requests. Please slow down.' }, 429)
+  }
   const owner = (c.req.query('owner') ?? '').trim()
   if (!isValidSolanaAddress(owner)) {
     return c.json({ error: 'Valid owner public key is required.' }, 400)

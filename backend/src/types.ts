@@ -26,8 +26,13 @@ export const DEMO_BASE_MINTS = [
   },
 ] as const
 
+export interface RateLimiterBinding {
+  limit: (options: { key: string }) => Promise<{ success: boolean }>
+}
+
 export interface Env {
   ALARM_KV?: KVNamespace
+  RATE_LIMITER?: RateLimiterBinding
   COINGECKO_API_KEY?: string
   COINGECKO_BASE_URL: string
   COINGECKO_API_HEADER: string
@@ -252,6 +257,7 @@ export interface TokenSnapshot {
   top10HolderPct: number | null
   riskScore: number
   capturedAt: string
+  lastAlertAtByKind?: Record<string, { at: string; riskScore: number }>
 }
 
 export interface AlertEvent {

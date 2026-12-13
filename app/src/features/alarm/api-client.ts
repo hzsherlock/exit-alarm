@@ -1,4 +1,9 @@
-import { $apiBaseUrl } from './store'
+import {
+  $apiBaseUrl,
+  getWalletAuthToken,
+  setWalletAuthToken,
+  setWalletSeekerPro,
+} from './store'
 import type {
   AlertEvent,
   AlertRules,
@@ -127,6 +132,12 @@ export function fetchTokenDetail(mint: string): Promise<TokenDetailResponse> {
   return apiJson<TokenDetailResponse>(`/token/${encodeURIComponent(mint)}`)
 }
 
+function buildOwnerAuthHeaders(owner: string): Record<string, string> | undefined {
+  if (!owner || owner === 'demo-watchlist') return undefined
+  const token = getWalletAuthToken(owner)
+  return token ? { Authorization: `Bearer ${token}` } : undefined
+}
+
 export function registerAlertRules(params: {
   owner: string
   expoPushToken?: string
@@ -136,6 +147,7 @@ export function registerAlertRules(params: {
     '/register',
     {
       method: 'POST',
+      headers: buildOwnerAuthHeaders(params.owner),
       body: JSON.stringify(params),
     },
   )
@@ -148,7 +160,9 @@ export function fetchServerAlerts(owner: string): Promise<{
   alerts: AlertEvent[]
   attribution: string
 }> {
-  return apiJson(`/alerts?owner=${encodeURIComponent(owner)}`)
+  return apiJson(`/alerts?owner=${encodeURIComponent(owner)}`, {
+    headers: buildOwnerAuthHeaders(owner),
+  })
 }
 
 export function triggerServerBackgroundAlert(params: {
@@ -166,6 +180,7 @@ export function triggerServerBackgroundAlert(params: {
 }> {
   return apiJson('/alerts/trigger-test', {
     method: 'POST',
+    headers: buildOwnerAuthHeaders(params.owner),
     body: JSON.stringify(params),
   })
 }
@@ -207,6 +222,38 @@ export function verifySiwsSeeker(params: {
     method: 'POST',
     body: JSON.stringify(params),
   })
+}
+
+export async function authenticateWalletWithSiws(
+  walletAddress: string,
+  signIn: (input: {
+    chainId?: string
+    domain?: string
+    expirationTime?: string
+    issuedAt?: string
+    nonce?: string
+    statement?: string
+    uri?: string
+    version?: string
+    address?: string
+  }) => Promise<{ signature: Uint8Array; signedMessage: Uint8Array }>,
+): Promise<SeekerVerifyResult> {
+  const issued = await requestSiwsNonce()
+  const output = await signIn({
+    ...issued,
+    address: walletAddress,
+  })
+  const verified = await verifySiwsSeeker({
+    address: walletAddress,
+    nonce: issued.nonce,
+    signature: Array.from(output.signature),
+    signedMessage: Array.from(output.signedMessage),
+  })
+  setWalletSeekerPro(walletAddress, verified.isSeekerPro)
+  if (verified.sessionToken) {
+    setWalletAuthToken(walletAddress, verified.sessionToken)
+  }
+  return verified
 }
 
 export function fetchThreatRadar(): Promise<RadarResponse> {

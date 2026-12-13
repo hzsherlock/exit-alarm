@@ -34,9 +34,11 @@ import {
 import { triggerSimulatedRugAlert } from './notifications'
 import {
   $alertRules,
+  $authTokensByWallet,
   $demoMode,
   $seekerProByWallet,
   $xrayOwner,
+  getWalletAuthToken,
   setDemoMode,
   setXrayOwner,
 } from './store'
@@ -72,6 +74,7 @@ export function ExitAlarmPortfolioScreen() {
 
   const demoMode = useStore($demoMode)
   const alertRules = useStore($alertRules)
+  const authTokensByWallet = useStore($authTokensByWallet)
   const seekerProMap = useStore($seekerProByWallet)
   const xrayOwner = useStore($xrayOwner)
   const [simulating, setSimulating] = useState(false)
@@ -151,6 +154,7 @@ export function ExitAlarmPortfolioScreen() {
   useEffect(() => {
     if (!account || demoMode || xrayOwner || !portfolio?.tokens.length) return
     const ownerStr = account.address.toString()
+    if (!getWalletAuthToken(ownerStr)) return
     const mints = portfolio.tokens.map((t) => t.mint).sort()
     const sig = `${ownerStr}:${mints.join(',')}`
     if (lastSyncedSigRef.current === sig) return
@@ -161,19 +165,21 @@ export function ExitAlarmPortfolioScreen() {
     }).catch(() => {
       // Silent background sync
     })
-  }, [account, demoMode, xrayOwner, portfolio?.tokens, alertRules])
+  }, [account, demoMode, xrayOwner, portfolio?.tokens, alertRules, authTokensByWallet])
 
   useEffect(() => {
     syncAndroidHomeWidget(portfolio)
   }, [portfolio])
 
   useEffect(() => {
+    const ownerStr = account?.address.toString() ?? 'demo-watchlist'
     configureAndroidBackgroundMonitor({
-      owner: account?.address.toString() ?? 'demo-watchlist',
+      owner: ownerStr,
       demoMode: demoMode || !account,
       enabled: alertRules.enabled,
+      authToken: ownerStr === 'demo-watchlist' ? '' : (authTokensByWallet[ownerStr] ?? ''),
     })
-  }, [account, demoMode, alertRules.enabled])
+  }, [account, demoMode, alertRules.enabled, authTokensByWallet])
 
   async function handlePasteAndScan() {
     const raw = await getAndroidClipboardText()

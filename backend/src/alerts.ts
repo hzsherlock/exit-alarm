@@ -1,17 +1,33 @@
-import { fetchTokenInfo, fetchTokensMultiWithPools } from './coingecko'
-import { computeRiskAssessment, evaluateAlertTriggers } from './risk'
+import {
+  fetchPoolLiquidityEvents,
+  fetchTokenInfo,
+  fetchTokensMultiWithPools,
+  type OnchainTokenInfo,
+} from './coingecko'
+import {
+  buildTokenRiskMetrics,
+  computeRiskAssessment,
+  evaluateAlertTriggersWithCooldown,
+} from './risk'
+import { DEFAULT_UNKNOWN_TRAP_REPORT, inspectMintAccountTraps } from './solana'
 import {
   type AlertEvent,
   type AlertRules,
   type DeviceRegistration,
   type Env,
+  type LiquidityRemovalSummary,
+  type Token2022TrapReport,
   type TokenSnapshot,
 } from './types'
 
 const REGISTRY_INDEX_KEY = 'watchers:index'
+const DEVICE_KEY_PREFIX = 'device:'
 const MEM_ALERTS = new Map<string, AlertEvent[]>()
 const MEM_DEVICES = new Map<string, DeviceRegistration>()
 const MEM_SNAPSHOTS = new Map<string, Record<string, TokenSnapshot>>()
+const MEM_CRON_INFO = new Map<string, { info: OnchainTokenInfo | null; expiresAt: number }>()
+const MEM_CRON_TRAPS = new Map<string, { report: Token2022TrapReport; expiresAt: number }>()
+let MEM_CRON_CURSOR = 0
 
 async function safeKvGetJson<T>(env: Env, key: string): Promise<T | null> {
   if (!env.ALARM_KV) return null
@@ -22,10 +38,15 @@ async function safeKvGetJson<T>(env: Env, key: string): Promise<T | null> {
   }
 }
 
-async function safeKvPut(env: Env, key: string, value: string): Promise<boolean> {
+async function safeKvPut(
+  env: Env,
+  key: string,
+  value: string,
+  expirationTtl?: number,
+): Promise<boolean> {
   if (!env.ALARM_KV) return false
   try {
-    await env.ALARM_KV.put(key, value)
+    await env.ALARM_KV.put(key, value, expirationTtl ? { expirationTtl } : undefined)
     return true
   } catch {
     return false
@@ -47,14 +68,7 @@ export async function saveDeviceRegistration(
   MEM_DEVICES.set(reg.owner, reg)
   if (!env.ALARM_KV) return reg
 
-  await safeKvPut(env, `device:${reg.owner}`, JSON.stringify(reg))
-
-  const indexRaw = (await safeKvGetJson<string[]>(env, REGISTRY_INDEX_KEY)) ?? []
-  if (!indexRaw.includes(reg.owner)) {
-    indexRaw.push(reg.owner)
-    await safeKvPut(env, REGISTRY_INDEX_KEY, JSON.stringify(indexRaw))
-  }
-
+  await safeKvPut(env, `${DEVICE_KEY_PREFIX}${reg.owner}`, JSON.stringify(reg))
   return reg
 }
 
@@ -62,9 +76,44 @@ export async function getDeviceRegistration(
   env: Env,
   owner: string,
 ): Promise<DeviceRegistration | null> {
-  const kv = await safeKvGetJson<DeviceRegistration>(env, `device:${owner}`)
+  const kv = await safeKvGetJson<DeviceRegistration>(env, `${DEVICE_KEY_PREFIX}${owner}`)
   if (kv) return kv
   return MEM_DEVICES.get(owner) ?? null
+}
+
+async function listRegisteredOwners(env: Env): Promise<string[]> {
+  const owners = new Set<string>(MEM_DEVICES.keys())
+
+  if (env.ALARM_KV) {
+    let listedViaPrefix = false
+    if (typeof env.ALARM_KV.list === 'function') {
+      try {
+        let cursor: string | undefined
+        for (let page = 0; page < 5; page += 1) {
+          const res = await env.ALARM_KV.list({ prefix: DEVICE_KEY_PREFIX, limit: 100, cursor })
+          listedViaPrefix = true
+          for (const key of res.keys ?? []) {
+            const owner = key.name.slice(DEVICE_KEY_PREFIX.length)
+            if (owner) owners.add(owner)
+          }
+          if (res.list_complete) break
+          cursor = res.cursor
+          if (!cursor) break
+        }
+      } catch {
+        listedViaPrefix = false
+      }
+    }
+
+    if (!listedViaPrefix) {
+      const legacyOwners = (await safeKvGetJson<string[]>(env, REGISTRY_INDEX_KEY)) ?? []
+      for (const owner of legacyOwners) {
+        if (owner) owners.add(owner)
+      }
+    }
+  }
+
+  return Array.from(owners)
 }
 
 export async function getAlertHistory(env: Env, owner: string): Promise<AlertEvent[]> {
@@ -73,6 +122,11 @@ export async function getAlertHistory(env: Env, owner: string): Promise<AlertEve
   const seen = new Set<string>()
   return [...memList, ...kvList]
     .filter((a) => Boolean(a?.id) && !seen.has(a.id) && Boolean(seen.add(a.id)))
+    .sort((a, b) => {
+      const msA = Date.parse(a.triggeredAt)
+      const msB = Date.parse(b.triggeredAt)
+      return (Number.isFinite(msB) ? msB : 0) - (Number.isFinite(msA) ? msA : 0)
+    })
     .slice(0, 30)
 }
 
@@ -144,8 +198,7 @@ export async function runScheduledMonitor(env: Env): Promise<{
   checkedMints: number
   triggeredAlerts: number
 }> {
-  const kvOwners = (await safeKvGetJson<string[]>(env, REGISTRY_INDEX_KEY)) ?? []
-  const owners = Array.from(new Set([...kvOwners, ...MEM_DEVICES.keys()]))
+  const owners = await listRegisteredOwners(env)
   let checkedMints = 0
   let triggeredAlerts = 0
 
@@ -174,15 +227,107 @@ export async function runScheduledMonitor(env: Env): Promise<{
     return { checkedOwners: owners.length, checkedMints: 0, triggeredAlerts: 0 }
   }
 
-  // Deduplicated fetch across all registered wallets (<15 external subrequests)
+  // Deduplicated market fetch across all registered wallets
   const marketMap = await fetchTokensMultiWithPools(env, uniqueMints)
-  const infoEntries = await Promise.all(
-    uniqueMints.slice(0, 12).map(async (mint) => {
-      const info = await fetchTokenInfo(env, mint).catch(() => null)
-      return [mint, info] as const
+
+  // Round-robin refresh of up to 12 mints per cron run; remaining mints read from KV/memory cache
+  const MAX_LIVE_REFRESH = 12
+  const refreshTargets = new Set<string>()
+  const nowMs = Date.now()
+  const infoMap = new Map<string, OnchainTokenInfo | null>()
+  const trapMap = new Map<string, Token2022TrapReport>()
+
+  // Load cached info & Token-2022 traps first
+  await Promise.all(
+    uniqueMints.map(async (mint) => {
+      const memInfo = MEM_CRON_INFO.get(mint)
+      if (memInfo && nowMs < memInfo.expiresAt) {
+        infoMap.set(mint, memInfo.info)
+      } else {
+        const kvInfo = await safeKvGetJson<OnchainTokenInfo>(env, `cron:info:${mint}`)
+        if (kvInfo) {
+          MEM_CRON_INFO.set(mint, { info: kvInfo, expiresAt: nowMs + 3_600_000 })
+          infoMap.set(mint, kvInfo)
+        }
+      }
+
+      const memTrap = MEM_CRON_TRAPS.get(mint)
+      if (memTrap && nowMs < memTrap.expiresAt) {
+        trapMap.set(mint, memTrap.report)
+      } else {
+        const kvTrap = await safeKvGetJson<Token2022TrapReport>(env, `cron:trap:${mint}`)
+        if (kvTrap) {
+          MEM_CRON_TRAPS.set(mint, { report: kvTrap, expiresAt: nowMs + 86_400_000 })
+          trapMap.set(mint, kvTrap)
+        }
+      }
     }),
   )
-  const infoMap = new Map(infoEntries)
+
+  // Prioritize uncached mints, then fill remaining slots via round-robin cursor
+  for (const mint of uniqueMints) {
+    if (refreshTargets.size >= MAX_LIVE_REFRESH) break
+    if (!infoMap.has(mint) || !trapMap.has(mint)) {
+      refreshTargets.add(mint)
+    }
+  }
+  if (refreshTargets.size < Math.min(MAX_LIVE_REFRESH, uniqueMints.length)) {
+    for (let i = 0; i < uniqueMints.length && refreshTargets.size < MAX_LIVE_REFRESH; i += 1) {
+      const idx = (MEM_CRON_CURSOR + i) % uniqueMints.length
+      refreshTargets.add(uniqueMints[idx])
+    }
+    MEM_CRON_CURSOR = (MEM_CRON_CURSOR + MAX_LIVE_REFRESH) % uniqueMints.length
+  }
+
+  await Promise.all(
+    Array.from(refreshTargets).map(async (mint) => {
+      const [info, trap] = await Promise.all([
+        fetchTokenInfo(env, mint).catch(() => null),
+        trapMap.has(mint)
+          ? Promise.resolve(trapMap.get(mint)!)
+          : inspectMintAccountTraps(env, mint).catch(() => ({ ...DEFAULT_UNKNOWN_TRAP_REPORT })),
+      ])
+
+      infoMap.set(mint, info)
+      MEM_CRON_INFO.set(mint, { info, expiresAt: nowMs + 3_600_000 })
+      if (info) {
+        await safeKvPut(env, `cron:info:${mint}`, JSON.stringify(info), 3600)
+      }
+
+      trapMap.set(mint, trap)
+      MEM_CRON_TRAPS.set(mint, { report: trap, expiresAt: nowMs + 86_400_000 })
+      if (trap.program !== 'unknown') {
+        await safeKvPut(env, `cron:trap:${mint}`, JSON.stringify(trap), 86_400)
+      }
+    }),
+  )
+
+  // Fetch LP removal events for up to 4 pools with thin or active liquidity risk
+  const lpEventsMap = new Map<string, LiquidityRemovalSummary>()
+  const lpCandidates = uniqueMints
+    .filter((mint) => {
+      const token = marketMap.get(mint)
+      const topPool = token?.topPools[0]
+      if (!topPool) return false
+      const liq = topPool.reserveUsd ?? token?.totalReserveUsd ?? 0
+      const drop1h = topPool.priceChange1hPct ?? 0
+      return liq < 100_000 || drop1h <= -10
+    })
+    .slice(0, 4)
+
+  await Promise.all(
+    lpCandidates.map(async (mint) => {
+      const token = marketMap.get(mint)
+      const topPool = token?.topPools[0]
+      if (!topPool) return
+      const info = infoMap.get(mint) ?? null
+      const ev = await fetchPoolLiquidityEvents(env, topPool.address, {
+        dex: topPool.dex,
+        developerAddress: info?.developerAddress ?? null,
+      }).catch(() => null)
+      if (ev) lpEventsMap.set(mint, ev)
+    }),
+  )
 
   const mintTelemetryMap = new Map<
     string,
@@ -196,31 +341,26 @@ export async function runScheduledMonitor(env: Env): Promise<{
 
     const topPool = token.topPools[0] ?? null
     const info = infoMap.get(mint) ?? null
-    const sellBuyRatio1h =
-      topPool && topPool.buys1h > 0 ? topPool.sells1h / topPool.buys1h : null
+    const token2022 = trapMap.get(mint) ?? null
+    const liquidityEvents = lpEventsMap.get(mint) ?? null
+    const liquidityUsd = topPool?.reserveUsd ?? token.totalReserveUsd
 
-    const risk = computeRiskAssessment({
-      mintAuthorityActive: info ? info.mintAuthority === 'yes' : null,
-      freezeAuthorityActive: info ? info.freezeAuthority === 'yes' : null,
-      top10HolderPct: info?.top10Pct ?? null,
-      liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
-      poolAgeHours: topPool?.poolAgeHours ?? null,
-      sellBuyRatio1h,
-      buys1h: topPool?.buys1h ?? null,
-      sells1h: topPool?.sells1h ?? null,
-      priceChange1hPct: topPool?.priceChange1hPct ?? null,
-      gtScore: info?.gtScore ?? null,
-      gtVerified: info ? info.gtVerified : null,
-      isHoneypot: info?.isHoneypot ?? null,
-      developerHoldingPct: info?.developerHoldingPct ?? null,
-    })
+    const risk = computeRiskAssessment(
+      buildTokenRiskMetrics({
+        liquidityUsd,
+        primaryPool: topPool,
+        info,
+        token2022,
+        liquidityEvents,
+      }),
+    )
 
     mintTelemetryMap.set(mint, {
       snapshot: {
         mint,
         symbol: token.symbol,
         priceUsd: token.priceUsd,
-        liquidityUsd: topPool?.reserveUsd ?? token.totalReserveUsd,
+        liquidityUsd,
         top10HolderPct: info?.top10Pct ?? null,
         riskScore: risk.score,
         capturedAt,
@@ -245,15 +385,19 @@ export async function runScheduledMonitor(env: Env): Promise<{
         if (!telemetry) continue
         checkedMints += 1
 
-        const currentSnapshot = telemetry.snapshot
         const prevSnap = prevSnapshots[mint]
-        const alertEvent = evaluateAlertTriggers({
+        const { event: alertEvent, nextLastAlertAtByKind } = evaluateAlertTriggersWithCooldown({
           owner,
           previous: prevSnap ?? null,
-          current: currentSnapshot,
+          current: telemetry.snapshot,
           priceChange1hPct: telemetry.priceChange1hPct,
           rules: reg.rules,
         })
+
+        const currentSnapshot: TokenSnapshot = {
+          ...telemetry.snapshot,
+          lastAlertAtByKind: nextLastAlertAtByKind,
+        }
 
         if (hasMaterialSnapshotChange(prevSnap, currentSnapshot)) {
           shouldPersistSnapshots = true

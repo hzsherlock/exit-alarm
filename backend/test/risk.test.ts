@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildTokenRiskMetrics,
   computeExitReality,
   computeRiskAssessment,
   evaluateAlertTriggers,
+  evaluateAlertTriggersWithCooldown,
   uiAmountToRawAmountString,
 } from '../src/risk'
 import { DEFAULT_ALERT_RULES } from '../src/alerts'
@@ -182,6 +184,70 @@ describe('evaluateAlertTriggers', () => {
     expect(event?.reason).toContain('$0.00000189')
     expect(event?.reason).toContain('$0.0000021')
     expect(event?.reason).not.toMatch(/\de-\d/i)
+  })
+
+  it('suppresses duplicate alerts within 60-min cooldown unless risk escalates by +15, and triggers floor only on downward crossing', () => {
+    const mint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    const rules = { ...DEFAULT_ALERT_RULES, priceThresholds: { [mint]: 1.0 } }
+
+    const firstSnap = {
+      mint,
+      symbol: 'TEST',
+      priceUsd: 0.9,
+      liquidityUsd: 50_000,
+      top10HolderPct: 40,
+      riskScore: 50,
+      capturedAt: '2026-12-13T10:00:00Z',
+    }
+    const first = evaluateAlertTriggersWithCooldown({
+      owner: mint,
+      previous: { ...firstSnap, priceUsd: 1.1, capturedAt: '2026-12-13T09:55:00Z' },
+      current: firstSnap,
+      priceChange1hPct: -30,
+      rules,
+    })
+    expect(first.event).not.toBeNull()
+
+    // 5 minutes later, still below floor and still -30% 1h, same risk score -> suppressed
+    const second = evaluateAlertTriggersWithCooldown({
+      owner: mint,
+      previous: { ...firstSnap, lastAlertAtByKind: first.nextLastAlertAtByKind },
+      current: { ...firstSnap, capturedAt: '2026-12-13T10:05:00Z' },
+      priceChange1hPct: -30,
+      rules,
+    })
+    expect(second.event).toBeNull()
+
+    // Risk escalates by +20 within cooldown -> bypasses cooldown
+    const escalated = evaluateAlertTriggersWithCooldown({
+      owner: mint,
+      previous: { ...firstSnap, lastAlertAtByKind: first.nextLastAlertAtByKind },
+      current: { ...firstSnap, riskScore: 72, capturedAt: '2026-12-13T10:10:00Z' },
+      priceChange1hPct: -30,
+      rules,
+    })
+    expect(escalated.event).not.toBeNull()
+  })
+
+  it('produces identical risk score via shared buildTokenRiskMetrics for Token-2022 traps', () => {
+    const metrics = buildTokenRiskMetrics({
+      liquidityUsd: 40_000,
+      primaryPool: null,
+      info: null,
+      token2022: {
+        program: 'token-2022',
+        permanentDelegate: '8wUyLahcTw85GWGxsXWNgPF7DEbMPH45zpkjJnxPYrNP',
+        transferHookProgram: null,
+        transferFeeBps: 500,
+        defaultAccountFrozen: false,
+        nonTransferable: false,
+        rpcMintAuthority: null,
+        rpcFreezeAuthority: null,
+      },
+    })
+    const assessment = computeRiskAssessment(metrics)
+    expect(assessment.score).toBe(50)
+    expect(assessment.factors.map((f) => f.id)).toContain('token2022_permanent_delegate')
   })
 })
 

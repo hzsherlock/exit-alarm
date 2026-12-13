@@ -156,6 +156,7 @@ class ExitAlarmWidgetModule(private val reactContext: ReactApplicationContext) :
     owner: String,
     demoMode: Boolean,
     enabled: Boolean,
+    authToken: String = "",
   ) {
     val prefs = reactContext.getSharedPreferences(
       ExitAlarmBackgroundWorker.PREFS_NAME,
@@ -166,6 +167,7 @@ class ExitAlarmWidgetModule(private val reactContext: ReactApplicationContext) :
       .putString(ExitAlarmBackgroundWorker.KEY_OWNER, owner)
       .putBoolean(ExitAlarmBackgroundWorker.KEY_DEMO_MODE, demoMode)
       .putBoolean(ExitAlarmBackgroundWorker.KEY_ENABLED, enabled)
+      .putString(ExitAlarmBackgroundWorker.KEY_AUTH_TOKEN, authToken)
       .apply()
 
     val wm = WorkManager.getInstance(reactContext)

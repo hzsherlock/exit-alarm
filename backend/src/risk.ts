@@ -3,10 +3,13 @@ import {
   type AlertRules,
   ATTRIBUTION_TEXT,
   type ExitRealityEstimate,
+  type LiquidityRemovalSummary,
+  type PoolSummary,
   type RiskAssessment,
   type RiskFactor,
   type RiskLevel,
   type RiskMetrics,
+  type Token2022TrapReport,
   type TokenSnapshot,
 } from './types'
 
@@ -536,31 +539,129 @@ export function computeRiskAssessment(metrics: RiskMetrics): RiskAssessment {
   }
 }
 
-export function evaluateAlertTriggers(params: {
+export interface TokenRiskTelemetryInput {
+  liquidityUsd: number
+  primaryPool: PoolSummary | null
+  info: {
+    mintAuthority: string
+    freezeAuthority: string
+    top10Pct: number | null
+    gtScore: number | null
+    gtVerified: boolean
+    isHoneypot: string
+    developerHoldingPct: number | null
+  } | null
+  token2022?: Token2022TrapReport | null
+  liquidityEvents?: LiquidityRemovalSummary | null
+  topSingleWhalePct?: number | null
+  bagVsDepthPct?: number | null
+  estHaircutPct?: number | null
+}
+
+export function buildTokenRiskMetrics(input: TokenRiskTelemetryInput): RiskMetrics {
+  const {
+    liquidityUsd,
+    primaryPool,
+    info,
+    token2022,
+    liquidityEvents,
+    topSingleWhalePct = null,
+    bagVsDepthPct = null,
+    estHaircutPct = null,
+  } = input
+
+  const sellBuyRatio1h =
+    primaryPool && primaryPool.buys1h > 0 ? primaryPool.sells1h / primaryPool.buys1h : null
+
+  const mintAuthorityActive =
+    info && info.mintAuthority !== 'unknown'
+      ? info.mintAuthority === 'yes'
+      : token2022 && token2022.program !== 'unknown'
+        ? token2022.rpcMintAuthority !== null
+        : null
+
+  const freezeAuthorityActive =
+    info && info.freezeAuthority !== 'unknown'
+      ? info.freezeAuthority === 'yes'
+      : token2022 && token2022.program !== 'unknown'
+        ? token2022.rpcFreezeAuthority !== null
+        : null
+
+  return {
+    mintAuthorityActive,
+    freezeAuthorityActive,
+    top10HolderPct: info?.top10Pct ?? null,
+    liquidityUsd,
+    poolAgeHours: primaryPool?.poolAgeHours ?? null,
+    sellBuyRatio1h,
+    buys1h: primaryPool?.buys1h ?? null,
+    sells1h: primaryPool?.sells1h ?? null,
+    priceChange1hPct: primaryPool?.priceChange1hPct ?? null,
+    gtScore: info?.gtScore ?? null,
+    gtVerified: info ? info.gtVerified : null,
+    isHoneypot: info?.isHoneypot ?? null,
+    developerHoldingPct: info?.developerHoldingPct ?? null,
+    bagVsDepthPct,
+    estHaircutPct,
+    lpRemoved24hUsd: liquidityEvents?.supported ? liquidityEvents.removed24hUsd : null,
+    lpRemovals24hCount: liquidityEvents?.supported ? liquidityEvents.removals24hCount : null,
+    deployerPulledLiquidity: liquidityEvents?.supported
+      ? liquidityEvents.deployerPulledLiquidity
+      : null,
+    permanentDelegateActive: token2022 ? token2022.permanentDelegate !== null : null,
+    transferHookActive: token2022 ? token2022.transferHookProgram !== null : null,
+    transferFeeBps: token2022?.transferFeeBps ?? null,
+    defaultAccountFrozen: token2022?.defaultAccountFrozen ?? null,
+    nonTransferable: token2022?.nonTransferable ?? null,
+    topSingleWhalePct,
+  }
+}
+
+const ALERT_COOLDOWN_MS = 60 * 60_000
+const COOLDOWN_ESCALATION_DELTA = 15
+
+export function evaluateAlertTriggersWithCooldown(params: {
   owner: string
   previous: TokenSnapshot | null
   current: TokenSnapshot
   priceChange1hPct: number | null
   rules: AlertRules
-}): AlertEvent | null {
+}): {
+  event: AlertEvent | null
+  nextLastAlertAtByKind: Record<string, { at: string; riskScore: number }>
+} {
   const { owner, previous, current, priceChange1hPct, rules } = params
-  if (!rules.enabled) return null
-  if (rules.mutedMints?.includes(current.mint)) return null
+  const prevHistory = previous?.lastAlertAtByKind ?? {}
+  const nextHistory: Record<string, { at: string; riskScore: number }> = { ...prevHistory }
 
-  const reasons: string[] = []
-  let severity: 'warning' | 'critical' = 'warning'
+  if (!rules.enabled || rules.mutedMints?.includes(current.mint)) {
+    return { event: null, nextLastAlertAtByKind: nextHistory }
+  }
+
+  const nowMs = Number.isFinite(Date.parse(current.capturedAt))
+    ? Date.parse(current.capturedAt)
+    : Date.now()
+  const nowIso = new Date(nowMs).toISOString()
+
+  const candidates: Array<{ kind: string; text: string; critical: boolean }> = []
 
   if (previous && previous.liquidityUsd > 0) {
     const liqDropPct = ((previous.liquidityUsd - current.liquidityUsd) / previous.liquidityUsd) * 100
     if (liqDropPct >= rules.liquidityDropPct) {
-      reasons.push(`Liquidity dropped ${liqDropPct.toFixed(1)}% since last check`)
-      severity = 'critical'
+      candidates.push({
+        kind: 'liquidity_drop',
+        text: `Liquidity dropped ${liqDropPct.toFixed(1)}% since last check`,
+        critical: true,
+      })
     }
   }
 
   if (priceChange1hPct !== null && priceChange1hPct <= -Math.abs(rules.priceDrop1hPct)) {
-    reasons.push(`Price plunged ${priceChange1hPct.toFixed(1)}% in the last 1h`)
-    severity = 'critical'
+    candidates.push({
+      kind: 'price_drop_1h',
+      text: `Price plunged ${priceChange1hPct.toFixed(1)}% in the last 1h`,
+      critical: true,
+    })
   }
 
   if (
@@ -570,40 +671,85 @@ export function evaluateAlertTriggers(params: {
     previous.top10HolderPct - current.top10HolderPct >= rules.topHolderDropPct
   ) {
     const soldPct = previous.top10HolderPct - current.top10HolderPct
-    reasons.push(`Top holders reduced supply share by ${soldPct.toFixed(1)}%`)
-    severity = 'critical'
+    candidates.push({
+      kind: 'top_holder_drop',
+      text: `Top holders reduced supply share by ${soldPct.toFixed(1)}%`,
+      critical: true,
+    })
   }
 
   const floorPrice = rules.priceThresholds?.[current.mint]
-  if (typeof floorPrice === 'number' && floorPrice > 0 && current.priceUsd <= floorPrice) {
-    reasons.push(
-      `Price ${formatAlertUsdPrice(current.priceUsd)} crossed floor ${formatAlertUsdPrice(floorPrice)}`,
-    )
+  if (
+    typeof floorPrice === 'number' &&
+    floorPrice > 0 &&
+    current.priceUsd <= floorPrice &&
+    (!previous || previous.priceUsd > floorPrice)
+  ) {
+    candidates.push({
+      kind: 'price_floor',
+      text: `Price ${formatAlertUsdPrice(current.priceUsd)} crossed floor ${formatAlertUsdPrice(floorPrice)}`,
+      critical: false,
+    })
   }
 
   if (current.riskScore >= rules.maxRiskScore && (!previous || previous.riskScore < rules.maxRiskScore)) {
-    reasons.push(`Risk score jumped to ${current.riskScore}/100`)
-    if (current.riskScore >= 70) severity = 'critical'
+    candidates.push({
+      kind: 'risk_score',
+      text: `Risk score jumped to ${current.riskScore}/100`,
+      critical: current.riskScore >= 70,
+    })
   }
 
-  if (reasons.length === 0) return null
+  const fired = candidates.filter((cand) => {
+    const last = prevHistory[cand.kind]
+    if (!last) return true
+    const lastMs = Date.parse(last.at)
+    if (!Number.isFinite(lastMs)) return true
+    if (nowMs - lastMs >= ALERT_COOLDOWN_MS) return true
+    return current.riskScore - last.riskScore >= COOLDOWN_ESCALATION_DELTA
+  })
+
+  if (fired.length === 0) {
+    return { event: null, nextLastAlertAtByKind: nextHistory }
+  }
+
+  let severity: 'warning' | 'critical' = 'warning'
+  const reasons: string[] = []
+  for (const item of fired) {
+    reasons.push(item.text)
+    if (item.critical) severity = 'critical'
+    nextHistory[item.kind] = { at: nowIso, riskScore: current.riskScore }
+  }
 
   return {
-    id: crypto.randomUUID(),
-    owner,
-    mint: current.mint,
-    symbol: current.symbol,
-    severity,
-    title:
-      severity === 'critical'
-        ? `RUG ALARM: ${current.symbol} (${current.riskScore}/100)`
-        : `Risk Alert: ${current.symbol} (${current.riskScore}/100)`,
-    body: `${reasons.join('. ')}. Tap to exit to USDC. (${ATTRIBUTION_TEXT})`,
-    reason: reasons.join(' • '),
-    riskScore: current.riskScore,
-    priceUsd: current.priceUsd,
-    liquidityUsd: current.liquidityUsd,
-    triggeredAt: new Date().toISOString(),
-    attribution: ATTRIBUTION_TEXT,
+    nextLastAlertAtByKind: nextHistory,
+    event: {
+      id: crypto.randomUUID(),
+      owner,
+      mint: current.mint,
+      symbol: current.symbol,
+      severity,
+      title:
+        severity === 'critical'
+          ? `RUG ALARM: ${current.symbol} (${current.riskScore}/100)`
+          : `Risk Alert: ${current.symbol} (${current.riskScore}/100)`,
+      body: `${reasons.join('. ')}. Tap to exit to USDC. (${ATTRIBUTION_TEXT})`,
+      reason: reasons.join(' • '),
+      riskScore: current.riskScore,
+      priceUsd: current.priceUsd,
+      liquidityUsd: current.liquidityUsd,
+      triggeredAt: new Date().toISOString(),
+      attribution: ATTRIBUTION_TEXT,
+    },
   }
+}
+
+export function evaluateAlertTriggers(params: {
+  owner: string
+  previous: TokenSnapshot | null
+  current: TokenSnapshot
+  priceChange1hPct: number | null
+  rules: AlertRules
+}): AlertEvent | null {
+  return evaluateAlertTriggersWithCooldown(params).event
 }

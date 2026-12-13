@@ -11,13 +11,19 @@ import { Pressable, ScrollView, Switch, Text, View } from 'react-native'
 import { useTheme } from '@/features/shell/data-access/use-theme'
 import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
 import { formatError } from '@/features/wallet/util/format-error'
-import { registerAlertRules, triggerServerBackgroundAlert } from './api-client'
+import {
+  authenticateWalletWithSiws,
+  registerAlertRules,
+  triggerServerBackgroundAlert,
+} from './api-client'
 import { ensureNotificationPermissions, triggerSimulatedRugAlert } from './notifications'
 import {
   $alertRules,
+  $authTokensByWallet,
   $demoMode,
   $localAlerts,
   $seekerProByWallet,
+  getWalletAuthToken,
   toggleMutedMint,
   updateAlertRules,
 } from './store'
@@ -37,7 +43,7 @@ const SENSITIVITY_PRESETS = [
 ] as const
 
 export function AlertsScreen() {
-  const { account } = useMobileWallet()
+  const { account, signIn } = useMobileWallet()
   const router = useRouter()
   const { tintColor } = useTheme()
   const { toast } = useToast()
@@ -45,6 +51,7 @@ export function AlertsScreen() {
   const rules = useStore($alertRules)
   const localAlerts = useStore($localAlerts)
   const demoMode = useStore($demoMode)
+  const authTokensByWallet = useStore($authTokensByWallet)
   const seekerProMap = useStore($seekerProByWallet)
   const sgtQuery = useHasSeekerGenesisToken(
     account?.address ?? ('11111111111111111111111111111111' as never),
@@ -69,9 +76,11 @@ export function AlertsScreen() {
 
   useEffect(() => {
     if (!account || demoMode || tokens.length === 0) return
+    const ownerStr = account.address.toString()
+    if (!getWalletAuthToken(ownerStr)) return
     const timer = setTimeout(() => {
       void registerAlertRules({
-        owner: account.address.toString(),
+        owner: ownerStr,
         rules: {
           ...rules,
           watchedMints: tokens.map((t) => t.mint),
@@ -81,18 +90,31 @@ export function AlertsScreen() {
       })
     }, 800)
     return () => clearTimeout(timer)
-  }, [account, demoMode, rules, tokens, watchedMintsKey])
+  }, [account, demoMode, rules, tokens, watchedMintsKey, authTokensByWallet])
+
+  async function ensureSessionToken(ownerStr: string): Promise<string> {
+    const existing = getWalletAuthToken(ownerStr)
+    if (existing) return existing
+    const verified = await authenticateWalletWithSiws(ownerStr, signIn)
+    return verified.sessionToken ?? ''
+  }
 
   async function handleArmBackgroundTest() {
     if (armingBg) return
     setArmingBg(true)
     try {
       await ensureNotificationPermissions()
-      const ownerKey = account?.address.toString() ?? 'demo-watchlist'
+      const useDemoOwner = demoMode || !account
+      const ownerKey = useDemoOwner ? 'demo-watchlist' : account.address.toString()
+      let authToken = ''
+      if (!useDemoOwner) {
+        authToken = await ensureSessionToken(ownerKey)
+      }
       configureAndroidBackgroundMonitor({
         owner: ownerKey,
-        demoMode: demoMode || !account,
+        demoMode: useDemoOwner,
         enabled: true,
+        authToken,
       })
       const topToken = tokens[0]
       await triggerServerBackgroundAlert({
@@ -139,8 +161,16 @@ export function AlertsScreen() {
 
     setSyncing(true)
     try {
+      const ownerStr = account.address.toString()
+      const authToken = await ensureSessionToken(ownerStr)
+      configureAndroidBackgroundMonitor({
+        owner: ownerStr,
+        demoMode: false,
+        enabled: rules.enabled,
+        authToken,
+      })
       await registerAlertRules({
-        owner: account.address.toString(),
+        owner: ownerStr,
         rules: {
           ...rules,
           watchedMints: tokens.map((t) => t.mint),

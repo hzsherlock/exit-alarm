@@ -41,3 +41,7 @@ app/skills-lock.json
 screenshots/edit/
 screenshots/*.mp4
 
+# Local review notes
+OPUSUN_FIKIRLERI.md
+
+

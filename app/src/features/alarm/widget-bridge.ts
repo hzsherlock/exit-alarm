@@ -1,5 +1,5 @@
 import { NativeModules, Platform } from 'react-native'
-import { $apiBaseUrl, rememberActiveOwner } from './store'
+import { $apiBaseUrl, getWalletAuthToken, rememberActiveOwner } from './store'
 import type { PortfolioResponse } from './types'
 import { formatUsdCompact } from './ui/format'
 
@@ -28,6 +28,7 @@ interface ExitAlarmWidgetNativeModule {
     owner: string,
     demoMode: boolean,
     enabled: boolean,
+    authToken: string,
   ) => void
   scheduleBackgroundCheckNow?: (delaySeconds: number) => void
   getBackgroundMonitorStatus?: () => Promise<BackgroundMonitorStatus>
@@ -72,13 +73,17 @@ export function configureAndroidBackgroundMonitor(params: {
   owner: string
   demoMode: boolean
   enabled: boolean
+  authToken?: string
 }) {
   rememberActiveOwner(params.owner)
   const mod = getNativeModule()
   if (!mod?.configureBackgroundMonitor) return
   try {
     const apiBase = $apiBaseUrl.get().replace(/\/+$/, '')
-    mod.configureBackgroundMonitor(apiBase, params.owner, params.demoMode, params.enabled)
+    const token =
+      params.authToken ??
+      (params.owner === 'demo-watchlist' ? '' : (getWalletAuthToken(params.owner) ?? ''))
+    mod.configureBackgroundMonitor(apiBase, params.owner, params.demoMode, params.enabled, token)
   } catch {
     // Non-fatal on unsupported runtimes
   }

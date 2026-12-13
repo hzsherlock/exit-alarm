@@ -10,9 +10,10 @@ import { Text, View } from 'react-native'
 import { useGetPrimarySkrDomain } from '@/features/wallet/data-access/use-get-primary-skr-domain'
 import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
 import { formatError } from '@/features/wallet/util/format-error'
-import { requestSiwsNonce, verifySiwsSeeker } from './api-client'
-import { $seekerProByWallet, setWalletSeekerPro } from './store'
+import { authenticateWalletWithSiws } from './api-client'
+import { $alertRules, $demoMode, $seekerProByWallet } from './store'
 import { useSkrBalance } from './use-skr-balance'
+import { configureAndroidBackgroundMonitor } from './widget-bridge'
 
 export function SeekerVerifyCard() {
   const { account, signIn } = useMobileWallet()
@@ -34,29 +35,18 @@ export function SeekerVerifyCard() {
     setVerifying(true)
     setStatusMessage(null)
     try {
-      // 1. Server issues single-use SIWS nonce bound to solana:mainnet
-      const issued = await requestSiwsNonce()
       const walletAddr = account.address.toString()
-
-      // 2. Wallet signs SIWS payload via MWA
-      const output = await signIn({
-        ...issued,
-        address: walletAddr,
+      const verified = await authenticateWalletWithSiws(walletAddr, signIn)
+      configureAndroidBackgroundMonitor({
+        owner: walletAddr,
+        demoMode: $demoMode.get(),
+        enabled: $alertRules.get().enabled,
+        authToken: verified.sessionToken ?? '',
       })
-
-      // 3. Server verifies signature AND checks Token-2022 SGT mints on mainnet
-      const verified = await verifySiwsSeeker({
-        address: walletAddr,
-        nonce: issued.nonce,
-        signature: Array.from(output.signature),
-        signedMessage: Array.from(output.signedMessage),
-      })
-
-      setWalletSeekerPro(walletAddr, verified.isSeekerPro)
       setStatusMessage(
         verified.isSeekerPro
-          ? `Seeker Pro unlocked for this wallet! Verified ${verified.sgtMints.length} SGT mint(s): up to 30 watched tokens + Turbo Priority Exit.`
-          : 'SIWS signature verified cleanly, but this wallet holds no Mainnet Seeker Genesis Token.',
+          ? `Seeker Pro unlocked & session authenticated! Verified ${verified.sgtMints.length} SGT mint(s): up to 30 watched tokens + Turbo Priority Exit.`
+          : 'SIWS wallet session authenticated (7 days). This wallet holds no Mainnet Seeker Genesis Token.',
       )
     } catch (error) {
       setStatusMessage(`Verification note: ${formatError(error)}`)
