@@ -1,16 +1,19 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
+import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { Button } from 'heroui-native/button'
 import { Card } from 'heroui-native/card'
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native'
+import { useToast } from 'heroui-native/toast'
+import { ActivityIndicator, Linking, RefreshControl, ScrollView, Text, View } from 'react-native'
 
 import { useTheme } from '@/features/shell/data-access/use-theme'
+import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-seeker-genesis-token'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { formatError } from '@/features/wallet/util/format-error'
-import { fetchTokenDetail } from './api-client'
-import { $alertRules, setPriceFloor } from './store'
+import { fetchTokenDetail, registerAlertRules } from './api-client'
+import { $alertRules, $demoMode, $seekerProByWallet, setPriceFloor } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
 import { asciiUpper, formatPercent, formatPriceUsd, formatUsdCompact } from './ui/format'
 import { MiniOhlcvChart } from './ui/mini-ohlcv-chart'
@@ -25,10 +28,47 @@ export function TokenDetailScreen() {
   }>()
   const router = useRouter()
   const { tintColor } = useTheme()
+  const { toast } = useToast()
+  const { account } = useMobileWallet()
   const rules = useStore($alertRules)
+  const seekerProMap = useStore($seekerProByWallet)
+  const sgtQuery = useHasSeekerGenesisToken(
+    account?.address ?? ('11111111111111111111111111111111' as never),
+  )
+  const isSeekerPro = Boolean(account && (seekerProMap[account.address.toString()] || sgtQuery.data))
 
   const tokenMint = Array.isArray(mint) ? mint[0] : (mint ?? '')
   const activeFloor = rules.priceThresholds?.[tokenMint] ?? null
+  const parsedUiBalance = Number(Array.isArray(uiBalance) ? uiBalance[0] : uiBalance) || 0
+  const resolvedProgramType =
+    (Array.isArray(programType) ? programType[0] : programType) ||
+    ($demoMode.get() ? 'demo-watchlist' : undefined)
+
+  function handleSetPriceFloor(target: number | null) {
+    if (target !== null) {
+      const maxFloors = isSeekerPro ? 30 : 5
+      const existing = rules.priceThresholds ?? {}
+      const isAlreadySet = Object.prototype.hasOwnProperty.call(existing, tokenMint)
+      if (!isAlreadySet && Object.keys(existing).length >= maxFloors) {
+        toast.show({
+          label: `Standard Shield Limit (${maxFloors}/${maxFloors} Price Floors)`,
+          description: 'Verify your Seeker Genesis Token (SGT) in Settings to unlock up to 30 floors.',
+          placement: 'top',
+          variant: 'warning',
+        })
+        return
+      }
+    }
+    setPriceFloor(tokenMint, target)
+    if (account) {
+      void registerAlertRules({
+        owner: account.address.toString(),
+        rules: $alertRules.get(),
+      }).catch(() => {
+        // Silent background sync
+      })
+    }
+  }
 
   const detailQuery = useQuery({
     queryKey: ['exit-alarm-token-detail', tokenMint],
@@ -70,6 +110,20 @@ export function TokenDetailScreen() {
   const primaryPool = data.topPools[0] ?? null
   const change1hColor =
     data.priceChange1hPct === null ? '#9CA3AF' : data.priceChange1hPct >= 0 ? '#22C55E' : '#EF4444'
+
+  const isHeldBag = parsedUiBalance > 0
+  const simBagUi = isHeldBag ? parsedUiBalance : data.priceUsd > 0 ? 100 / data.priceUsd : 0
+  const spotUsd = simBagUi * data.priceUsd
+  const sellSideDepthUsd = data.liquidityUsd / 2
+  const estRealizableUsd =
+    sellSideDepthUsd > 0 && spotUsd > 0
+      ? ((sellSideDepthUsd * spotUsd) / (sellSideDepthUsd + spotUsd)) * 0.997
+      : 0
+  const haircutPct = spotUsd > 0 ? Math.max(0, ((spotUsd - estRealizableUsd) / spotUsd) * 100) : 0
+  const haircutColor =
+    haircutPct >= 20 ? '#EF4444' : haircutPct >= 5 ? '#EAB308' : '#22C55E'
+  const lp = data.liquidityEvents
+  const t22 = data.token2022
 
   return (
     <ScrollView
@@ -123,7 +177,7 @@ export function TokenDetailScreen() {
                 priceUsd: String(data.priceUsd),
                 rawBalance: rawBalance ?? '',
                 uiBalance: uiBalance ?? '',
-                programType: programType ?? 'demo-watchlist',
+                ...(resolvedProgramType ? { programType: resolvedProgramType } : {}),
                 riskScore: String(data.risk.score),
               },
             })
@@ -136,6 +190,49 @@ export function TokenDetailScreen() {
             <Button.Label>{`Exit ${data.symbol} to USDC`}</Button.Label>
           </View>
         </Button>
+      </Card>
+
+      {/* 3-Number Exit Honesty Card */}
+      <Card className="gap-2.5 p-4">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-2">
+            <Ionicons color="#22C55E" name="scale-outline" size={18} />
+            <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+              3-NUMBER EXIT REALITY
+            </Text>
+          </View>
+          <View className="rounded-md bg-neutral-200 px-2 py-0.5 dark:bg-neutral-800">
+            <Text className="text-[10px] font-bold text-neutral-700 dark:text-neutral-300">
+              {isHeldBag ? 'Your Position' : 'Simulated $100 Exit'}
+            </Text>
+          </View>
+        </View>
+        <View className="flex-row items-start justify-between border-t border-neutral-200/70 pt-2.5 dark:border-neutral-800">
+          <View>
+            <Text className="text-[11px] text-neutral-500 dark:text-neutral-400">Spot Mark</Text>
+            <Text className="text-sm font-bold text-neutral-900 dark:text-white">
+              {formatUsdCompact(spotUsd)}
+            </Text>
+          </View>
+          <View>
+            <Text className="text-[11px] text-neutral-500 dark:text-neutral-400">Pool Liquidity</Text>
+            <Text className="text-sm font-bold text-neutral-900 dark:text-white">
+              {formatUsdCompact(data.liquidityUsd)}
+            </Text>
+            <Text className="text-[10px] text-neutral-500 dark:text-neutral-400">
+              {`Sell depth: ${formatUsdCompact(sellSideDepthUsd)}`}
+            </Text>
+          </View>
+          <View className="items-end">
+            <Text className="text-[11px] text-neutral-500 dark:text-neutral-400">Est. Real Exit</Text>
+            <Text className="text-sm font-extrabold text-neutral-900 dark:text-white">
+              {`~${formatUsdCompact(estRealizableUsd)}`}
+            </Text>
+            <Text style={{ color: haircutColor, fontSize: 11, fontWeight: '800' }}>
+              {`-${haircutPct.toFixed(1)}% haircut`}
+            </Text>
+          </View>
+        </View>
       </Card>
 
       {/* User-Defined Price Floor Alarm */}
@@ -159,7 +256,7 @@ export function TokenDetailScreen() {
               <Button
                 key={dropPct}
                 className="flex-1"
-                onPress={() => setPriceFloor(tokenMint, target)}
+                onPress={() => handleSetPriceFloor(target)}
                 size="sm"
                 variant={isActive ? 'primary' : 'outline'}
               >
@@ -168,7 +265,7 @@ export function TokenDetailScreen() {
             )
           })}
           {activeFloor ? (
-            <Button onPress={() => setPriceFloor(tokenMint, null)} size="sm" variant="danger-soft">
+            <Button onPress={() => handleSetPriceFloor(null)} size="sm" variant="danger-soft">
               <Button.Label>Off</Button.Label>
             </Button>
           ) : null}
@@ -213,6 +310,145 @@ export function TokenDetailScreen() {
         })}
       </Card>
 
+      {/* Contract & Token-2022 Extension Forensics */}
+      {t22 ? (
+        <Card className="gap-2.5 p-4">
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="flex-row items-center gap-2">
+              <Ionicons
+                color={t22.program === 'token-2022' ? '#A855F7' : '#22C55E'}
+                name="shield-half-outline"
+                size={18}
+              />
+              <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+                CONTRACT & TOKEN-2022 FORENSICS
+              </Text>
+            </View>
+            <View
+              className={`rounded-md px-2 py-0.5 ${
+                t22.program === 'token-2022'
+                  ? 'bg-purple-500/15'
+                  : 'bg-neutral-200 dark:bg-neutral-800'
+              }`}
+            >
+              <Text
+                className={`text-[10px] font-bold ${
+                  t22.program === 'token-2022'
+                    ? 'text-purple-500 dark:text-purple-400'
+                    : 'text-neutral-700 dark:text-neutral-300'
+                }`}
+              >
+                {asciiUpper(t22.program)}
+              </Text>
+            </View>
+          </View>
+          <View className="flex-row flex-wrap gap-2.5">
+            <MetricTile
+              label="Permanent Delegate"
+              value={t22.permanentDelegate ? `ACTIVE (${ellipsify(t22.permanentDelegate, 4)})` : 'NONE (SAFE)'}
+              danger={Boolean(t22.permanentDelegate)}
+            />
+            <MetricTile
+              label="Transfer Hook"
+              value={t22.transferHookProgram ? `HOOK (${ellipsify(t22.transferHookProgram, 4)})` : 'NONE'}
+              danger={Boolean(t22.transferHookProgram)}
+            />
+            <MetricTile
+              label="Transfer Fee"
+              value={
+                t22.transferFeeBps !== null && t22.transferFeeBps > 0
+                  ? `${(t22.transferFeeBps / 100).toFixed(2)}% TAX`
+                  : '0% (NONE)'
+              }
+              danger={(t22.transferFeeBps ?? 0) >= 500}
+            />
+            <MetricTile
+              label="Account Transferability"
+              value={
+                t22.nonTransferable
+                  ? 'NON-TRANSFERABLE'
+                  : t22.defaultAccountFrozen
+                    ? 'DEFAULT FROZEN'
+                    : 'TRANSFERABLE'
+              }
+              danger={t22.defaultAccountFrozen || t22.nonTransferable}
+            />
+          </View>
+        </Card>
+      ) : null}
+
+      {/* On-Chain LP Removal Proof (24h · CoinGecko Pro) */}
+      <Card className="gap-2.5 p-4">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-2">
+            <Ionicons
+              color={lp?.supported && lp.removals24hCount > 0 ? '#EF4444' : '#3B82F6'}
+              name="water-outline"
+              size={18}
+            />
+            <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
+              ON-CHAIN LP REMOVAL PROOF (24H)
+            </Text>
+          </View>
+          <View
+            className={`rounded-md px-2 py-0.5 ${
+              lp?.supported ? 'bg-green-500/15' : 'bg-neutral-200 dark:bg-neutral-800'
+            }`}
+          >
+            <Text
+              className={`text-[10px] font-bold ${
+                lp?.supported
+                  ? 'text-green-600 dark:text-green-400'
+                  : 'text-neutral-600 dark:text-neutral-400'
+              }`}
+            >
+              {lp?.supported ? 'INDEXED' : 'DEX COVERAGE'}
+            </Text>
+          </View>
+        </View>
+
+        {lp?.supported ? (
+          <View className="gap-2.5">
+            <View className="flex-row flex-wrap gap-2.5">
+              <MetricTile
+                label="24h LP Removals"
+                value={String(lp.removals24hCount)}
+                danger={lp.removals24hCount > 0}
+              />
+              <MetricTile
+                label="24h Pulled USD"
+                value={formatUsdCompact(lp.removed24hUsd)}
+                danger={lp.removed24hUsd > 0}
+              />
+              <MetricTile
+                label="Deployer LP Pull"
+                value={lp.deployerPulledLiquidity ? 'DETECTED (CRITICAL)' : 'None Matched'}
+                danger={lp.deployerPulledLiquidity}
+              />
+            </View>
+            <Text className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              {lp.coverageNote}
+            </Text>
+            {lp.latestRemovalTx ? (
+              <Button
+                onPress={() => void Linking.openURL(`https://solscan.io/tx/${lp.latestRemovalTx}`)}
+                size="sm"
+                variant="outline"
+              >
+                <View className="flex-row items-center gap-1.5">
+                  <Ionicons color={tintColor} name="open-outline" size={14} />
+                  <Button.Label>View LP Removal TX on Solscan ↗</Button.Label>
+                </View>
+              </Button>
+            ) : null}
+          </View>
+        ) : (
+          <Text className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+            {lp?.coverageNote ?? 'LP event history not indexed for this DEX pool.'}
+          </Text>
+        )}
+      </Card>
+
       {/* Onchain Security & Liquidity Grid */}
       <Card className="gap-3 p-4">
         <Text className="text-sm font-bold tracking-wide text-neutral-900 dark:text-white">
@@ -239,6 +475,15 @@ export function TokenDetailScreen() {
                 : 'N/A'
             }
             danger={(data.holderDistribution.top10 ?? 0) > 50}
+          />
+          <MetricTile
+            label="Top Single Whale"
+            value={
+              data.topSingleWhalePct !== null && data.topSingleWhalePct !== undefined
+                ? `${data.topSingleWhalePct.toFixed(1)}%`
+                : 'N/A'
+            }
+            danger={(data.topSingleWhalePct ?? 0) > 20}
           />
           <MetricTile
             label="Total Holders"

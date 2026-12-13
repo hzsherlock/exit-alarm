@@ -17,6 +17,7 @@ import {
 import { useTheme } from '@/features/shell/data-access/use-theme'
 import { formatError } from '@/features/wallet/util/format-error'
 import { fetchThreatRadar } from './api-client'
+import { $demoMode } from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
 import { formatPercent, formatPriceUsd, formatUsdCompact } from './ui/format'
 import { RiskBadge } from './ui/risk-badge'
@@ -52,7 +53,10 @@ export function ThreatRadarScreen() {
     setMintError(null)
     router.push({
       pathname: '/token/[mint]',
-      params: { mint: trimmed, programType: 'demo-watchlist' },
+      params: {
+        mint: trimmed,
+        ...($demoMode.get() ? { programType: 'demo-watchlist' } : {}),
+      },
     })
   }
 
@@ -173,7 +177,10 @@ export function ThreatRadarScreen() {
                 onPress={() =>
                   router.push({
                     pathname: '/token/[mint]',
-                    params: { mint: pool.mint, programType: 'demo-watchlist' },
+                    params: {
+                      mint: pool.mint,
+                      ...($demoMode.get() ? { programType: 'demo-watchlist' } : {}),
+                    },
                   })
                 }
               >

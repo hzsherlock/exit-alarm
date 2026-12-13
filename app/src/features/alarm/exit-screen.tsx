@@ -20,7 +20,7 @@ import { fetchExitQuote } from './api-client'
 import { $seekerProByWallet, $xrayOwner, prependExitReceipt } from './store'
 import { uiAmountToRawUnitsString, verifySwapTransactionWithTxGuard } from './tx-guard'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
-import { asciiUpper, formatPriceUsd, formatTokenBalance } from './ui/format'
+import { asciiUpper, formatPriceUsd, formatTokenBalance, formatUsdCompact } from './ui/format'
 import { useLiveMintBalance } from './wallet-tokens'
 
 const PRESETS = [25, 50, 100] as const
@@ -426,6 +426,16 @@ export function ExitFlowScreen() {
 
         {quote ? (
           <View className="gap-2">
+            {effectivePriceUsd > 0 ? (
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-neutral-500 dark:text-neutral-400">
+                  Paper Spot Value
+                </Text>
+                <Text className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  {formatUsdCompact(displayUiAmount * effectivePriceUsd)}
+                </Text>
+              </View>
+            ) : null}
             <View className="flex-row items-center justify-between">
               <Text className="text-xs text-neutral-500 dark:text-neutral-400">Est. Output</Text>
               <Text className="text-lg font-extrabold text-green-500">

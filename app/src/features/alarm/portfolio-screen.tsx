@@ -1,13 +1,24 @@
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useStore } from '@nanostores/react'
+import { useQuery } from '@tanstack/react-query'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useRouter } from 'expo-router'
 import { Button } from 'heroui-native/button'
 import { Card } from 'heroui-native/card'
 import { Chip } from 'heroui-native/chip'
 import { useToast } from 'heroui-native/toast'
-import { useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Text,
+  TextInput,
+  Vibration,
+  View,
+} from 'react-native'
 
 import { useTheme } from '@/features/shell/data-access/use-theme'
 import { useGetPrimarySkrDomain } from '@/features/wallet/data-access/use-get-primary-skr-domain'
@@ -15,15 +26,42 @@ import { useHasSeekerGenesisToken } from '@/features/wallet/data-access/use-has-
 import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
 import { ellipsify } from '@/features/wallet/util/ellipsify'
 import { formatError } from '@/features/wallet/util/format-error'
+import {
+  extractSolanaMintFromText,
+  isValidSolanaAddressClient,
+  registerAlertRules,
+} from './api-client'
 import { triggerSimulatedRugAlert } from './notifications'
-import { $alertRules, $demoMode, $seekerProByWallet, setDemoMode } from './store'
+import {
+  $alertRules,
+  $demoMode,
+  $seekerProByWallet,
+  $xrayOwner,
+  setDemoMode,
+  setXrayOwner,
+} from './store'
 import { CoinGeckoAttribution } from './ui/coingecko-attribution'
 import { asciiUpper, formatUsdCompact } from './ui/format'
 import { RiskGauge } from './ui/risk-gauge'
 import { TokenRowCard } from './ui/token-row-card'
 import { useSkrBalance } from './use-skr-balance'
 import { useExitAlarmPortfolio } from './wallet-tokens'
-import { configureAndroidBackgroundMonitor, syncAndroidHomeWidget } from './widget-bridge'
+import {
+  configureAndroidBackgroundMonitor,
+  getAndroidClipboardText,
+  syncAndroidHomeWidget,
+} from './widget-bridge'
+
+const XRAY_PRESETS = [
+  {
+    label: 'Jupiter DAO / Active',
+    address: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU',
+  },
+  {
+    label: 'Solana / BONK Active',
+    address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM',
+  },
+] as const
 
 export function ExitAlarmPortfolioScreen() {
   const wallet = useMobileWallet()
@@ -35,7 +73,14 @@ export function ExitAlarmPortfolioScreen() {
   const demoMode = useStore($demoMode)
   const alertRules = useStore($alertRules)
   const seekerProMap = useStore($seekerProByWallet)
+  const xrayOwner = useStore($xrayOwner)
   const [simulating, setSimulating] = useState(false)
+  const [dismissedClipboardMint, setDismissedClipboardMint] = useState<string | null>(null)
+  const [xrayExpanded, setXrayExpanded] = useState(false)
+  const [xrayInput, setXrayInput] = useState('')
+
+  const lastVibratedMintRef = useRef<string | null>(null)
+  const lastSyncedSigRef = useRef<string | null>(null)
 
   const portfolioQuery = useExitAlarmPortfolio(demoMode)
   const portfolio = portfolioQuery.data
@@ -52,9 +97,71 @@ export function ExitAlarmPortfolioScreen() {
   const isSeekerPro = Boolean(account && (seekerProMap[account.address.toString()] || sgtQuery.data))
   const skrBalance = skrBalanceQuery.data ?? 0
 
+  const tokens = portfolio?.tokens ?? []
+  const criticalTokens = tokens.filter((t) => t.risk.score >= 70)
+  const highRiskTokens = tokens.filter((t) => t.risk.score >= 45)
+  const targetPanicTokens = criticalTokens.length > 0 ? criticalTokens : highRiskTokens
+  const estRescueUsd = targetPanicTokens.reduce(
+    (sum, t) => sum + (t.exitReality?.estRealizableUsd ?? t.usdValue),
+    0,
+  )
+
   const highestRiskScore = portfolio?.highestRiskScore ?? 0
-  const riskiestToken = portfolio?.tokens?.[0] ?? null
+  const riskiestToken = tokens[0] ?? null
   const highestRiskLevel = riskiestToken?.risk.level ?? 'LOW'
+
+  const clipboardQuery = useQuery({
+    queryKey: ['exit-alarm-clipboard-mint'],
+    staleTime: 10_000,
+    queryFn: async () => {
+      const raw = await getAndroidClipboardText()
+      const detected = extractSolanaMintFromText(raw)
+      return detected && isValidSolanaAddressClient(detected) ? detected : null
+    },
+  })
+  const clipboardMint = clipboardQuery.data ?? null
+
+  useEffect(() => {
+    let focusTimer: ReturnType<typeof setTimeout> | null = null
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        if (focusTimer) clearTimeout(focusTimer)
+        focusTimer = setTimeout(() => {
+          void clipboardQuery.refetch()
+        }, 350)
+      }
+    })
+    return () => {
+      if (focusTimer) clearTimeout(focusTimer)
+      sub.remove()
+    }
+  }, [clipboardQuery])
+
+  useEffect(() => {
+    if (
+      highestRiskScore >= 70 &&
+      riskiestToken?.mint &&
+      lastVibratedMintRef.current !== riskiestToken.mint
+    ) {
+      lastVibratedMintRef.current = riskiestToken.mint
+      Vibration.vibrate([0, 80, 60, 120])
+    }
+  }, [highestRiskScore, riskiestToken?.mint])
+
+  useEffect(() => {
+    if (!account || demoMode || xrayOwner || !portfolio?.tokens.length) return
+    const ownerStr = account.address.toString()
+    const mints = portfolio.tokens.map((t) => t.mint).sort()
+    const sig = `${ownerStr}:${mints.join(',')}`
+    if (lastSyncedSigRef.current === sig) return
+    lastSyncedSigRef.current = sig
+    void registerAlertRules({
+      owner: ownerStr,
+      rules: { ...alertRules, watchedMints: mints },
+    }).catch(() => {
+      // Silent background sync
+    })
+  }, [account, demoMode, xrayOwner, portfolio?.tokens, alertRules])
 
   useEffect(() => {
     syncAndroidHomeWidget(portfolio)
@@ -67,6 +174,38 @@ export function ExitAlarmPortfolioScreen() {
       enabled: alertRules.enabled,
     })
   }, [account?.address, demoMode, alertRules.enabled])
+
+  async function handlePasteAndScan() {
+    const raw = await getAndroidClipboardText()
+    const detected = extractSolanaMintFromText(raw)
+    void clipboardQuery.refetch()
+    if (detected && isValidSolanaAddressClient(detected)) {
+      router.push({ pathname: '/token/[mint]', params: { mint: detected } })
+      return
+    }
+    toast.show({
+      label: 'No Solana mint found in clipboard',
+      description: 'Copy any Solana token mint address or DexScreener/Solscan link first.',
+      placement: 'top',
+      variant: 'warning',
+    })
+  }
+
+  function handleInspectXray(addrRaw: string) {
+    const trimmed = addrRaw.trim()
+    if (!isValidSolanaAddressClient(trimmed)) {
+      toast.show({
+        label: 'Invalid Solana address',
+        description: 'Enter a valid base58 Solana wallet public key.',
+        placement: 'top',
+        variant: 'danger',
+      })
+      return
+    }
+    setXrayInput(trimmed)
+    setXrayOwner(trimmed)
+    setXrayExpanded(false)
+  }
 
   async function handleSimulateAlert() {
     if (simulating) return
@@ -106,6 +245,71 @@ export function ExitAlarmPortfolioScreen() {
         />
       }
     >
+      {/* Read-Only X-Ray Mode Active Banner */}
+      {xrayOwner ? (
+        <Card className="gap-2 border border-amber-500/50 bg-amber-500/10 p-3.5">
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="flex-1 flex-row items-center gap-2">
+              <Ionicons color="#F59E0B" name="eye-outline" size={18} />
+              <Text className="text-sm font-bold text-amber-600 dark:text-amber-400">
+                Read-Only X-Ray Mode
+              </Text>
+            </View>
+            <Button
+              onPress={() => {
+                setXrayOwner(null)
+                setXrayInput('')
+              }}
+              size="sm"
+              variant="outline"
+            >
+              <Button.Label>Exit X-Ray</Button.Label>
+            </Button>
+          </View>
+          <Text className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+            {`Inspecting ${ellipsify(xrayOwner, 6)} — live Mainnet swaps are locked while viewing an external wallet.`}
+          </Text>
+        </Card>
+      ) : null}
+
+      {/* Share-Sheet / Clipboard Instant Threat Detector Banner */}
+      {clipboardMint && clipboardMint !== dismissedClipboardMint ? (
+        <Card className="gap-2 border border-blue-500/40 bg-blue-500/10 p-3.5">
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="flex-1 flex-row items-center gap-2">
+              <Ionicons color="#3B82F6" name="clipboard-outline" size={18} />
+              <View className="flex-1">
+                <Text className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                  Copied Solana Token Detected
+                </Text>
+                <Text className="text-[11px] text-neutral-600 dark:text-neutral-300" numberOfLines={1}>
+                  {`Scan ${ellipsify(clipboardMint, 6)} in 1 tap`}
+                </Text>
+              </View>
+            </View>
+            <View className="flex-row items-center gap-1.5">
+              <Button
+                onPress={() =>
+                  router.push({ pathname: '/token/[mint]', params: { mint: clipboardMint } })
+                }
+                size="sm"
+                variant="primary"
+              >
+                <Button.Label>Scan Risk</Button.Label>
+              </Button>
+              <Pressable
+                accessibilityLabel="Dismiss clipboard token"
+                accessibilityRole="button"
+                className="p-1"
+                onPress={() => setDismissedClipboardMint(clipboardMint)}
+              >
+                <Ionicons color="#9CA3AF" name="close" size={18} />
+              </Pressable>
+            </View>
+          </View>
+        </Card>
+      ) : null}
+
       {/* Wallet & Seeker Identity Card */}
       {account ? (
         <Card className="gap-2.5 p-4">
@@ -189,6 +393,11 @@ export function ExitAlarmPortfolioScreen() {
           <Text className="text-3xl font-extrabold text-neutral-900 dark:text-white">
             {portfolio ? formatUsdCompact(portfolio.totalUsdValue) : '—'}
           </Text>
+          {portfolio ? (
+            <Text className="text-xs font-bold text-green-600 dark:text-green-400">
+              {`Realizable Exit: ~${formatUsdCompact(portfolio.totalRealizableUsd ?? portfolio.totalUsdValue)}`}
+            </Text>
+          ) : null}
           <Text className="text-xs text-neutral-500 dark:text-neutral-400">
             {portfolio
               ? `${portfolio.solBalance.toFixed(2)} SOL · ${portfolio.tokens.length} SPL monitored`
@@ -200,6 +409,35 @@ export function ExitAlarmPortfolioScreen() {
         </View>
         <RiskGauge level={highestRiskLevel} score={highestRiskScore} size={86} />
       </Card>
+
+      {/* PANIC EXIT ALL CRITICAL High-Contrast Action Card */}
+      {!portfolioQuery.isLoading && targetPanicTokens.length > 0 ? (
+        <Card className="gap-2.5 border border-red-500/50 bg-red-500/10 p-4">
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="flex-1 flex-row items-center gap-2">
+              <Ionicons color="#EF4444" name="warning" size={20} />
+              <Text className="flex-1 text-sm font-extrabold text-red-600 dark:text-red-400">
+                {criticalTokens.length > 0
+                  ? `PANIC EXIT ALL CRITICAL (${criticalTokens.length} BAGS → USDC)`
+                  : `PANIC EXIT HIGH-RISK (${highRiskTokens.length} BAGS → USDC)`}
+              </Text>
+            </View>
+          </View>
+          <Text className="text-xs leading-relaxed text-neutral-700 dark:text-neutral-200">
+            {`~${formatUsdCompact(estRescueUsd)} est. realizable USDC across ${targetPanicTokens.length} risky bag(s) · TxGuard verified evacuation.`}
+          </Text>
+          <Button onPress={() => router.push('/panic-exit')} size="md" variant="danger">
+            <View className="flex-row items-center gap-2">
+              <Ionicons color="#FFFFFF" name="flash" size={16} />
+              <Button.Label>
+                {criticalTokens.length > 0
+                  ? `Evacuate ${criticalTokens.length} Critical Bag(s) → USDC`
+                  : `Evacuate ${highRiskTokens.length} High-Risk Bag(s) → USDC`}
+              </Button.Label>
+            </View>
+          </Button>
+        </Card>
+      ) : null}
 
       {/* Judge Mode & Quick Action Controls */}
       <View className="flex-row gap-2">
@@ -240,6 +478,87 @@ export function ExitAlarmPortfolioScreen() {
           </View>
         </Button>
       </View>
+
+      {/* X-Ray Any Solana Wallet (Read-Only) Collapsible Bar + Clipboard Paste */}
+      <Card className="gap-3 p-3.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <Pressable
+            accessibilityRole="button"
+            className="flex-1 flex-row items-center gap-2"
+            onPress={() => setXrayExpanded((v) => !v)}
+          >
+            <Ionicons color={tintColor} name="eye-outline" size={18} />
+            <Text className="flex-1 text-xs font-bold text-neutral-900 dark:text-white" numberOfLines={1}>
+              X-Ray Any Solana Wallet (Read-Only)
+            </Text>
+            <Ionicons
+              color="#9CA3AF"
+              name={xrayExpanded ? 'chevron-up' : 'chevron-down'}
+              size={16}
+            />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            className="flex-row items-center gap-1 rounded-lg border border-neutral-300 px-2.5 py-1 dark:border-neutral-700"
+            onPress={() => void handlePasteAndScan()}
+          >
+            <Ionicons color={tintColor} name="clipboard-outline" size={13} />
+            <Text className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
+              Paste Mint
+            </Text>
+          </Pressable>
+        </View>
+
+        {xrayExpanded ? (
+          <View className="gap-2.5 border-t border-neutral-200/70 pt-2.5 dark:border-neutral-800">
+            <TextInput
+              autoCapitalize="none"
+              autoCorrect={false}
+              className="rounded-xl border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+              onChangeText={setXrayInput}
+              placeholder="Paste any public Solana wallet address..."
+              placeholderTextColor="#6B7280"
+              value={xrayInput}
+            />
+            <View className="flex-row flex-wrap gap-2">
+              {XRAY_PRESETS.map((preset) => (
+                <Pressable
+                  key={preset.address}
+                  accessibilityRole="button"
+                  className="rounded-lg border border-neutral-300 px-2.5 py-1 dark:border-neutral-700"
+                  onPress={() => handleInspectXray(preset.address)}
+                >
+                  <Text className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
+                    {preset.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <View className="flex-row gap-2">
+              <Button
+                className="flex-1"
+                onPress={() => handleInspectXray(xrayInput)}
+                size="sm"
+                variant="primary"
+              >
+                <Button.Label>Inspect Wallet</Button.Label>
+              </Button>
+              {xrayOwner ? (
+                <Button
+                  onPress={() => {
+                    setXrayOwner(null)
+                    setXrayInput('')
+                  }}
+                  size="sm"
+                  variant="outline"
+                >
+                  <Button.Label>Clear X-Ray</Button.Label>
+                </Button>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+      </Card>
 
       {/* Error State */}
       {portfolioQuery.isError ? (
@@ -288,7 +607,11 @@ export function ExitAlarmPortfolioScreen() {
         <View className="gap-3">
           <View className="flex-row items-center justify-between px-1">
             <Text className="text-xs font-bold tracking-wider text-neutral-500 dark:text-neutral-400">
-              {demoMode ? 'DEMO WATCHLIST (LIVE DATA)' : 'AUTO-WATCHED HOLDINGS'}
+              {xrayOwner
+                ? 'X-RAY HOLDINGS (READ-ONLY)'
+                : demoMode
+                  ? 'DEMO WATCHLIST (LIVE DATA)'
+                  : 'AUTO-WATCHED HOLDINGS'}
             </Text>
             <Text className="text-xs text-neutral-500 dark:text-neutral-400">
               Sorted by Risk ↓

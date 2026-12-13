@@ -72,6 +72,20 @@ export default function WalletLayout() {
         }}
       />
       <Stack.Screen
+        name="panic-exit"
+        options={{
+          headerTitle: () => (
+            <ShellUiHeaderTitle
+              foregroundColor={foregroundColor}
+              icon="flash-outline"
+              tintColor="#EF4444"
+              title="Panic Exit All"
+            />
+          ),
+          title: 'Panic Exit All',
+        }}
+      />
+      <Stack.Screen
         name="activity"
         options={{
           headerRight: () => <ClusterUiSelect contentWidth={280} triggerClassName="min-w-36 rounded-xl px-3 py-2" />,
