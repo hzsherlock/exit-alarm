@@ -10,7 +10,7 @@
 - **Live Demo Watchlist Endpoint:** `curl "https://exit-alarm-api.exit-alarm-eymen.workers.dev/portfolio?demo=true"`
 - **Live Solana Threat Radar:** `curl "https://exit-alarm-api.exit-alarm-eymen.workers.dev/radar"`
 - **Signed Release APK (`v1.0.0`, `versionCode: 3`, `arm64-v8a`):** [Download `app-release.apk` (GitHub Release `v1.0.0`)](https://github.com/hzsherlock/exit-alarm/releases/download/v1.0.0/app-release.apk) (**46.02 MB** / `48,259,369` bytes, `SHA-256: 0757D9CCE69201BAA807277E2D97AE4703A91729C93CE626FF18ED98B57F9698`, Release Cert `SHA-256: 32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E`) — see [Release Page](https://github.com/hzsherlock/exit-alarm/releases/tag/v1.0.0), [RELEASE_NOTES_v1.0.0.md](./RELEASE_NOTES_v1.0.0.md) & [AUDIT.md](./AUDIT.md)
-- **Demo Video (`v1.0.0` Live on Xiaomi 13 Ultra + Phantom Mainnet, 2m 20s):** https://youtu.be/vY7DHZXKNhw *(see [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) for the `v1.0.0` storyboard)*
+- **Demo Video (`v1.0.0` Live on Xiaomi 13 Ultra + Phantom Mainnet, 2m 20s):** https://youtu.be/vY7DHZXKNhw
 
 ---
 

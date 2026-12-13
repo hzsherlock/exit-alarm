@@ -1,7 +1,7 @@
 # Exit Alarm `v1.0.0` — Technical Hackathon Security & Integrity Audit Report
 
 **Audit Date:** 2026-12-13  
-**Auditor Role:** Solana Mobile "Long Tail: Seeker Mobile Apps (CoinGecko API)" Technical Reviewer  
+**Scope:** Release APK Integrity, Secret-Leak Scan & Live API Verification  
 **Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**46.02 MB** / `48,259,369` bytes, `arm64-v8a`, `v1.0.0`, `versionCode: 3`)  
 **APK File SHA-256:** `0757D9CCE69201BAA807277E2D97AE4703A91729C93CE626FF18ED98B57F9698`  
 **Release Certificate SHA-256 (`apksigner`):** `32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E`  

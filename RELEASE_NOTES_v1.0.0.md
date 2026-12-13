@@ -2,7 +2,7 @@
 
 **Long Tail Hackathon — Solana Seeker Mobile Track (CoinGecko API)**
 
-`v1.0.0` is the complete, release-signed Championship Edition of **Exit Alarm** — pairing a **7-endpoint CoinGecko Pro Cloudflare Worker** with **two native Kotlin Android home-screen widgets**, **closed-app dual-action `WorkManager` alarms**, **on-device `TxGuard` transaction verification**, **3-Number Exit Honesty**, **Token-2022 & LP Removal forensics**, **Read-Only X-Ray Any Wallet**, and **`Panic Exit All Critical`** multi-bag evacuation.
+`v1.0.0` is the release-signed production build of **Exit Alarm** — pairing a **7-endpoint CoinGecko Pro Cloudflare Worker** with **two native Kotlin Android home-screen widgets**, **closed-app dual-action `WorkManager` alarms**, **on-device `TxGuard` transaction verification**, **3-Number Exit Honesty**, **Token-2022 & LP Removal forensics**, **Read-Only X-Ray Any Wallet**, and **`Panic Exit All Critical`** multi-bag evacuation.
 
 ---
 
