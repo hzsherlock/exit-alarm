@@ -1,15 +1,16 @@
-# Exit Alarm — Wallet-Aware Rug Alarm for Solana Mobile
+# Exit Alarm `v1.0.0` — Autonomous Solana Mobile Rug-Pull Survival Shield
 
 **Long Tail Hackathon — Seeker Mobile Track (CoinGecko API)**
 
-Connect your Solana wallet once via Mobile Wallet Adapter (MWA) -> Exit Alarm auto-watches every SPL & Token-2022 token you hold -> computes an explainable **0–100 rug-pull risk score** from live CoinGecko onchain telemetry -> runs a 5-minute Cloudflare Worker cron to detect liquidity pulls, whale dumps, and price crashes -> triggers a high-priority notification -> tap -> one-tap exit to USDC via Jupiter signed with MWA.
+**Exit Alarm** watches every SPL and Token-2022 holding in your Solana wallet 24/7 — exposing **realizable exit liquidity (not paper spot value)**, **Token-2022 contract traps**, and **CoinGecko Pro on-chain LP removals** — wakes you up even when the app is completely closed via **native Kotlin Android `WorkManager` + dual home-screen widgets**, and evacuates risky bags into USDC with **`TxGuard`-verified one-tap exits or `Panic Exit All Critical`**.
 
-- **Demo Video (2m 08s, Live on Xiaomi 13 Ultra):** https://youtu.be/NZhYBDKf6tI
-- **Download Standalone Release APK (`v0.2.0`):** https://github.com/hzsherlock/exit-alarm/releases/tag/v0.2.0
 - **Live Production API (Cloudflare Worker):** https://exit-alarm-api.exit-alarm-eymen.workers.dev
+- **Verified MWA Digital Asset Links:** https://exit-alarm-api.exit-alarm-eymen.workers.dev/.well-known/assetlinks.json
 - **Health Check:** `curl https://exit-alarm-api.exit-alarm-eymen.workers.dev/health`
 - **Live Demo Watchlist Endpoint:** `curl "https://exit-alarm-api.exit-alarm-eymen.workers.dev/portfolio?demo=true"`
 - **Live Solana Threat Radar:** `curl "https://exit-alarm-api.exit-alarm-eymen.workers.dev/radar"`
+- **Signed Release APK (`v1.0.0`, `versionCode: 3`, `arm64-v8a`):** `app-release.apk` (**45.80 MB**, `SHA-256: 84F54CE8B172B3F8AD36F3F391901BBD2E4CFC9887A44252AD16F252B0FFB015`, Release Cert `SHA-256: 32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E`) — see [RELEASE_NOTES_v1.0.0.md](./RELEASE_NOTES_v1.0.0.md)
+- **Demo Video (Live on Xiaomi 13 Ultra):** https://youtu.be/NZhYBDKf6tI *(see [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) for the updated `v1.0.0` 1:50 storyboard)*
 
 ---
 
@@ -17,39 +18,52 @@ Connect your Solana wallet once via Mobile Wallet Adapter (MWA) -> Exit Alarm au
 
 ```text
 exit-alarm/
-├── app/       Native Expo Android App (@solana/kit + MWA + HeroUI Native + SVG Charts)
-│              • Watchlist / Portfolio: MWA connect, auto-watched SPL & Token-2022 holdings,
-│                Seeker Pro (SGT) badge, .skr domain & SKR balance, Judge Mode controls
-│              • Token Risk Detail: 0–100 plain-language factor breakdown, 24h SVG OHLCV chart,
-│                security & holder telemetry, recent DEX trades, "Exit to USDC" CTA
-│              • Alerts: global sensitivity presets, per-token watch/mute toggles, local Android
-│                notifications (tap -> opens Exit screen), Worker /register sync
-│              • Exit Flow: Jupiter Swap v1 -> USDC via MWA signAndSendTransaction + clearly
-│                labeled "Dry-Run Exit (MWA Sign)" mode for Devnet / Fake Wallet / 0 balance
-└── backend/   Cloudflare Worker (TypeScript + Hono + KV + 5-min Cron Trigger)
-               • CoinGecko Pro Onchain proxy (with automatic keyless GeckoTerminal fallback)
-               • 0–100 risk engine + snapshot-diff alert detector + Expo push sender
-               • Jupiter Swap v1 quote & unsigned tx assembler (/quote)
-               • Server-side SIWS nonce + Seeker Genesis Token verification (/seeker/*)
+├── app/       Native Expo SDK 58 Android App (@solana/kit + MWA 2.0 + HeroUI Native + SVG + Native Kotlin)
+│              • Watchlist / Portfolio: Default solana:mainnet with automatic Worker Multi-RPC 403 fallback,
+│                3-Number Exit Honesty (Spot Mark | Real Exit -Haircut% | Pool Liq), PANIC EXIT ALL CRITICAL CTA,
+│                Read-Only X-Ray Any Solana Wallet bar, zero-dep Share-Sheet & Clipboard instant threat banner,
+│                wallet-bound Seeker Pro (SGT) badge, .skr domain & SKR balance
+│              • Panic Exit All (/panic-exit): Guided Multi-Bag Mainnet Evacuation Queue (TxGuard-verified per bag)
+│                + 1-tap Batch Dry-Run Exit Manifest (MWA signMessages) for judges / empty wallets + RN Share proof
+│              • Token Risk Detail (/token/[mint]): 0–100 plain-language factor breakdown, 3-Number Exit Reality,
+│                Contract & Token-2022 Forensics (PermanentDelegate, TransferHook, TransferFee, DefaultFrozen),
+│                On-Chain 24h LP Removal Proof (CoinGecko Pro liquidity_events + Solscan TX link), 24h SVG OHLCV,
+│                Top Single Whale %, Price Floor alarms (auto-synced to Worker; 5 Standard / 30 Seeker Pro)
+│              • Exit to USDC (/exit/[mint]): Live cold-start on-chain mint balance reader, 25%/50%/100% presets,
+│                on-device pre-sign TxGuard (feePayer === owner, 1 signer, Jupiter v6 allowlist, <=25s quote age),
+│                fresh blockhash/minContextSlot, Seeker Pro Turbo Priority Fee toggle, RN Share proof button
+│              • Native Kotlin Android Surface (plugins/widget-native/):
+│                - 4×2 Exit Alarm Shield Widget (dual tap zones: portfolio + direct threat exit)
+│                - 2×2 Exit Alarm Panic Pulse Widget (direct exit-alarm://panic-exit deep-link)
+│                - ExitAlarmBackgroundWorker (WorkManager): polls /alerts closed, refreshes both widgets, fires
+│                  dual-action heads-up alarms ([⚡ Exit 100% USDC] | [📊 Risk Proof])
+│                - Zero-dep Kotlin Share-Sheet (ACTION_SEND text/plain) & ClipboardManager bridge
+└── backend/   Cloudflare Worker (TypeScript + Hono + Edge Cache API + KV + */5 Cron Trigger)
+               • CoinGecko Pro Onchain proxy (7 endpoints, Edge Cache API, automatic keyless GeckoTerminal fallback)
+               • Deduplicated 5-minute Cron monitor (<15 subrequests/run) + safeKv* in-memory resilience
+               • Solana Multi-RPC Token-2022 mint extension parser & Jupiter Swap v1 assembler (/quote)
+               • Verified /.well-known/assetlinks.json + /icon.png + server-side SIWS SGT verifier (/seeker/*)
 ```
 
-> **Security Guarantee:** No CoinGecko API key exists anywhere in the mobile app or git repository. The app talks exclusively to our Cloudflare Worker, where `COINGECKO_API_KEY` is stored as an encrypted Cloudflare Worker secret (`secret_text`) in production and in gitignored `backend/.dev.vars` locally.
+> **Security Guarantee (`0 Secrets Gate`):** Zero CoinGecko API keys or signing secrets exist anywhere in the mobile app or git repository. `COINGECKO_API_KEY` lives exclusively as an encrypted Cloudflare Worker secret (`secret_text`) in production. The Release Keystore (`exit-alarm-release.jks`) lives outside the repository. Every `v1.0.0` APK entry (**0 / 1,280** ZIP/DEX/Hermes entries) is verified clean in [AUDIT.md](./AUDIT.md).
 
 ---
 
-## How CoinGecko API is Used
+## How CoinGecko API is Used (7 Live Onchain Endpoints)
 
-All token prices, liquidity reserves, security flags, holder concentrations, OHLCV charts, DEX trades, and newly launched high-risk pools come **100% live** from CoinGecko Onchain API (`https://pro-api.coingecko.com/api/v3/onchain/...` authenticated with `x-cg-pro-api-key`), with an automatic keyless fallback to GeckoTerminal (`https://api.geckoterminal.com/api/v2/...`) when no key is set:
+All prices, liquidity reserves, security flags, LP removal events, top-holder concentration, OHLCV charts, DEX trades, and fresh high-risk pools come **100% live** from CoinGecko Pro Onchain API (`https://pro-api.coingecko.com/api/v3/onchain/...` via `x-cg-pro-api-key`), with automatic keyless fallback to GeckoTerminal (`https://api.geckoterminal.com/api/v2/...`):
 
-| Endpoint (Network: `solana`) | Used For |
-| :--- | :--- |
-| `/networks/solana/tokens/multi/{addresses}?include=top_pools` | Batch USD pricing, 1h/24h price change, DEX liquidity reserve, pool age, 1h buy/sell transaction counts |
-| `/networks/solana/tokens/{mint}/info` | Security flags (`mint_authority`, `freeze_authority`, `is_honeypot`), `gt_score`, total holders & `top_10` concentration |
-| `/networks/solana/pools/{pool}/ohlcv/hour?limit=24` | 24-hour hourly candles for the native SVG mini-chart on Token Detail |
-| `/networks/solana/pools/{pool}/trades` | Live recent DEX buy/sell trade tape on Token Detail |
-| `/networks/solana/new_pools?page=1` | Dynamically discovers 2 real, newly launched high-risk Solana pools for the Judge Demo Watchlist & Threat Radar |
+| CoinGecko Pro Endpoint (`solana`) | Used For | Edge Cache TTL |
+| :--- | :--- | :---: |
+| `/networks/solana/tokens/multi/{addresses}?include=top_pools` | Batch USD pricing, 1h/24h changes, top pool reserve, pool age, 1h buy/sell counts | `60s` |
+| `/networks/solana/tokens/{mint}/info` | `mint_authority`, `freeze_authority`, `is_honeypot`, `gt_score`, `gt_verified`, `top_10` & developer share | `300s` |
+| `/networks/solana/pools/{pool}/liquidity_events` | 24h on-chain LP add/remove forensics, removed USD volume, deployer LP pull flag & Solscan TX proof | `60s` |
+| `/networks/solana/tokens/{mint}/top_holders` | Top single-whale concentration % on Token Risk Detail | `300s` |
+| `/networks/solana/pools/{pool}/ohlcv/hour?limit=24` | 24-hour hourly candles for the native SVG mini-chart | `120s` |
+| `/networks/solana/pools/{pool}/trades` | Live recent DEX buy/sell trade tape | `60s` |
+| `/networks/solana/new_pools` & `/trending_pools` | Live Threat Radar and Demo Watchlist fresh high-risk pool discovery | `60s` |
 
-**Attribution:** Every screen showing CoinGecko data (`Watchlist`, `Risk Report`, `Threat Radar`, `Alerts`, `Exit to USDC`), every notification body, and the Android home-screen widget display **"[Data by CoinGecko API](https://www.coingecko.com/en/api)"** in accordance with the [CoinGecko Brand Attribution Guide](https://brand.coingecko.com/resources/attribution-guide).
+**Attribution:** Every screen (`Watchlist`, `Risk Report`, `Threat Radar`, `Alerts`, `Exit to USDC`, `Panic Exit All`) displays a clickable **"[Data by CoinGecko API](https://www.coingecko.com/en/api)"** footer, and both native Android widgets (`4×2` & `2×2`) plus notification bodies carry `Data by CoinGecko API`.
 
 ---
 
@@ -57,69 +71,63 @@ All token prices, liquidity reserves, security flags, holder concentrations, OHL
 
 | Signal | Points | Plain-Language Explanation |
 | :--- | :---: | :--- |
+| Token-2022 `PermanentDelegate` / `DefaultFrozen` / `NonTransferable` | `+25` to `+35` | Contract can seize/burn holder balances or block transfers outright |
+| Token-2022 `TransferHook` / high `TransferFee` (`>= 5%`) | `+15` to `+20` | Custom transfer hook or punitive hidden sell tax |
+| On-chain Deployer LP Pull / Heavy 24h LP Removal (`liquidity_events`) | `+15` to `+25` | Verified liquidity removal from the primary DEX pool |
 | Honeypot flag detected | `+25` | Onchain telemetry flagged honeypot behavior |
-| Mint authority not renounced | `+25` | Deployer can still mint unlimited supply |
-| Freeze authority active | `+15` | Authority can freeze accounts and block exits |
-| Top-10 holder share `> 50%` / `> 80%` | `+15` / `+25` | Concentrated whale ownership (exempts CoinGecko-verified deep-liquidity protocol treasuries `<= 70%`) |
-| Opaque fresh-launch holders (`< 24h`, unindexed) | `+15` | Unindexed new launch may hide insider wallet clusters |
+| Mint authority active / Freeze authority active | `+25` / `+15` | Deployer can inflate supply or freeze holder accounts |
+| Top-10 holder share `> 50%` / `> 80%` or Top Single Whale `> 20%` | `+10` to `+25` | Concentrated whale ownership (exempts verified deep-liquidity protocol treasuries) |
+| Exit Absorption / Haircut (`bagVsDepthPct` & `estHaircutPct`) | `+10` to `+20` | Position size vs sell-side pool depth causes severe realizable exit haircut |
 | DEX liquidity `< $25,000` / `< $5,000` | `+15` / `+25` | Thin or micro-pools suffer severe slippage and instant liquidity pulls |
 | Pool age `< 24h` / `< 1h` | `+12` / `+20` | Ultra-fresh launchpad pools carry highest sniper & rug frequency |
-| 1h sell/buy ratio `> 1.4x` / `> 2.0x` | `+8` / `+15` | Elevated or heavy net sell pressure indicates accelerating exits |
-| 1h price drawdown `< -15%` / `< -30%` | `+10` / `+20` | Sharp 60-minute selloff or active liquidity drain |
-| Unverified contract & low trust score | `+10` | Unverified metadata on CoinGecko with `gt_score < 50` |
+| 1h sell/buy ratio `> 1.4x` / `> 2.0x` or 1h drawdown `< -15%` / `< -30%` | `+8` to `+20` | Accelerating sell pressure or active crash |
+| Unverified contract & low `gt_score < 50` | `+10` | Unverified metadata with low trust score |
 
-**Cron Alert Triggers (every 5 minutes):** Liquidity drop `> 40%` vs last snapshot, 1h price drop `> 25%`, top-10 holder dump `> 5%`, or risk score crossing user sensitivity threshold.
+**Deduplicated 5-Minute Cron Triggers (`*/5 * * * *`):** Liquidity drop `> 40%` vs snapshot, 1h price drop `> 25%`, top-10 dump `> 5%`, user Price Floor breach, or risk score crossing threshold.
 
 ---
 
 ## How Solana Mobile is Used
 
-- **Official Scaffold:** Created with `npx solana-mobile@latest create app --template expo-kit-wallet` (`@solana/kit` + `@wallet-ui/react-native-kit` + `react-native-quick-crypto`). Native Android APK (no PWA or WebView wrapper).
-- **Mobile Wallet Adapter (MWA):**
-  - Connects seamlessly to **Fake Wallet**, **Phantom**, and **Solana Seeker Seed Vault**.
-  - **Mainnet Live Exit:** Signs and submits Jupiter Swap v1 versioned transactions (`signAndSendTransaction`) to exit risky SPL tokens directly into USDC.
-  - **Dry-Run Exit (MWA Sign):** When testing on Devnet, Fake Wallet, or Demo Watchlist tokens with 0 real balance, automatically enables clearly labeled **Dry-Run Exit (MWA Sign)** executing real MWA `signMessages` exit authorization (plus optional Devnet Memo `sendTransactions`) without crashing on Mainnet swap errors.
-- **Seeker Native Integration:**
-  - `.skr` primary domain display via `@solana-mobile/skr-domain`.
-  - Mainnet `SKR` token balance display.
-  - Server-side Sign-In-With-Solana (SIWS) + Token-2022 **Seeker Genesis Token (SGT)** verification via `@solana-mobile/skr-genesis-token` unlocking the **Seeker Pro** badge.
-  - **Native Android Home-Screen Widget (`ExitAlarmWidgetProvider`):** 4x2 live shield widget displaying watched portfolio USD value, top threat symbol, 0–100 risk score, and `"Data by CoinGecko API"` attribution directly on Android home screens.
-  - **Native Kotlin Android `WorkManager` Background Monitor (`ExitAlarmBackgroundWorker`):** Runs natively even when Exit Alarm is completely closed or swiped away — polls our live Cloudflare Worker for rug alarms, updates the 4x2 home widget silently, and fires cold-start high-priority heads-up notifications that deep-link straight to **Exit to USDC** (verifiable in 10 seconds via **"Test Background Wakeup (10s, Works Closed)"** on the Alerts tab).
-  - **Live Solana Threat Radar (`/radar`):** Paste any SPL mint for an instant rug scan, or browse live newly created high-risk pools and trending Solana pools powered by CoinGecko Pro.
+- **Official Scaffold & Verified MWA 2.0 Identity:** Built with `expo-kit-wallet` (`@solana/kit` + `@wallet-ui/react-native-kit` + `react-native-quick-crypto`). MWA `AppIdentity.uri` points to our HTTPS Cloudflare Worker origin (`https://exit-alarm-api.exit-alarm-eymen.workers.dev`) cryptographically verified via `/.well-known/assetlinks.json` against the Release APK's 2048-bit RSA signing certificate.
+- **Pre-Sign On-Device `TxGuard` (`tx-guard.ts`):** Before Phantom or Seed Vault opens, every Jupiter Swap v1 transaction is decoded byte-for-byte with `@solana/kit` to enforce `feePayer === connectedOwner`, `numSignerAccounts === 1`, strict Jupiter v6 / SPL / Token-2022 / ComputeBudget / ATA / Memo program allowlist, and quote freshness `<= 25s`. Verified by `6/6` automated tests (`npm run test:tx-guard`).
+- **Dual Native Kotlin Widgets + Closed-App `WorkManager` Alarms:** `4×2 Exit Alarm Shield` (dual tap zones) + `2×2 Panic Pulse` (`exit-alarm://panic-exit`) + `ExitAlarmBackgroundWorker` firing dual-action heads-up alarms (`[⚡ Exit 100% USDC]` | `[📊 Risk Proof]`) even when the app is completely swiped away.
+- **Zero-Dep Native Share-Sheet (`ACTION_SEND`) & Clipboard Scanner:** Share any Pump.fun / DexScreener / Solscan link from X or Telegram directly into Exit Alarm (or tap the 1-tap clipboard banner) to open its full forensic Risk Report immediately.
+- **Functional Wallet-Bound `Seeker Pro (SGT)` + `.skr` + `SKR`:** Server-side SIWS + Token-2022 SGT verification unlocks **30 watched tokens & price floors** (vs 5 Standard) and **Seeker Pro Turbo Priority Exit** on Mainnet Jupiter swaps.
 
 ---
 
-## Judge Testing Guide (No Mainnet Funds Required)
+## 60-Second Zero-Funds Judge Testing Guide
 
-1. Install the standalone Release APK and Fake Wallet on Android:
+1. Install the signed `v1.0.0` Release APK and Fake Wallet on Android / Seeker:
    ```bash
    npx solana-mobile@latest device install fakewallet
    npx solana-mobile@latest device install ./app-release.apk
    ```
-2. Open **Exit Alarm** and tap **Connect Mobile Wallet (MWA)** -> authorize with Fake Wallet (or Phantom).
-3. Because Fake Wallet holds 0 SPL tokens, tap **"Load Demo Watchlist"** -> loads real Solana mints (`BONK`, `WIF`, `JUP`, `POPCAT` + 2 dynamically discovered live high-risk pools) with **100% live CoinGecko Pro data**.
-4. Tap any token to inspect the **0–100 Risk Breakdown**, **24h OHLCV chart**, security telemetry, and recent DEX trades.
-5. Open **Alerts** and tap **"Test Background Wakeup (10s, Works Closed)"** (or **"Simulate Rug Alert"**) -> close/swipe away the app -> 10 seconds later native Android `WorkManager` wakes up, fetches the live Cloudflare Worker alert, and fires a real heads-up notification -> tap it to cold-start directly into **Exit to USDC**.
-6. Review the live position-sized **Jupiter Swap v1** USDC quote -> tap **"Dry-Run Exit (MWA Sign)"** -> approves a real cryptographic MWA signature in Fake Wallet and displays the signed proof (or switch cluster to Mainnet with real balance to execute a live Jupiter swap).
+2. **0s — Instant Live Watchlist:** Open **Exit Alarm** (no wallet required to start) — loads live Demo Watchlist (`BONK`, `WIF`, `JUP`, `POPCAT` + 2 dynamically discovered high-risk Solana pools) with **3-Number Exit Honesty** (`Spot Mark` vs `Real Exit` vs `Pool Liq`).
+3. **15s — X-Ray Any Solana Wallet:** Expand **"X-Ray Any Solana Wallet (Read-Only)"**, tap a 1-tap Mainnet preset (or paste any public address) to inspect live Mainnet holdings in Read-Only X-Ray Mode.
+4. **30s — Closed-App Dual-Action Alarm:** Open **Alerts** -> tap **"Test Background Wakeup (10s, Works Closed)"** -> swipe Exit Alarm completely closed -> 10 seconds later native Android `WorkManager` fires a dual-action heads-up notification -> tap **`⚡ Exit 100% USDC`** to cold-start straight into the Exit screen.
+5. **45s — `Panic Exit All Critical` + MWA Signing:** Connect Fake Wallet -> tap **`🚨 PANIC EXIT ALL CRITICAL`** -> tap **`Batch Dry-Run Exit (MWA Sign All)`** -> Fake Wallet executes a real Ed25519 MWA signature and displays the shareable proof card (`Share Rescue Proof`).
 
 ---
 
 ## Local Development
 
 ```bash
-# 1. Backend (Cloudflare Worker)
+# 1. Backend (Cloudflare Worker — 26/26 Vitest tests)
 cd backend
-cp .env.example .dev.vars   # Optional: add COINGECKO_API_KEY (keyless GeckoTerminal fallback works if empty)
+cp .env.example .dev.vars   # Optional: add COINGECKO_API_KEY (keyless fallback works if empty)
 npm install
 npm test
 npm run dev
 
-# 2. Mobile App (Expo Android)
+# 2. Mobile App (Expo Android — 6/6 TxGuard tests)
 cd app
-cp .env.example .env        # Defaults to live Worker URL: https://exit-alarm-api.exit-alarm-eymen.workers.dev
+cp .env.example .env        # Defaults to https://exit-alarm-api.exit-alarm-eymen.workers.dev
 npm install
+npm run test:tx-guard
 npx expo prebuild -p android
-cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
 ```
 
 ---
@@ -134,5 +142,4 @@ cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 | :---: | :---: | :---: |
 | <img src="./screenshots/04-exit-mwa-signed.png" width="250" alt="MWA Signed Exit Proof" /> | <img src="./screenshots/05-threat-radar.png" width="250" alt="Live Solana Threat Radar" /> | <img src="./screenshots/06-tools-diagnostics.png" width="250" alt="Seeker Pro & MWA Diagnostics" /> |
 
-- **Standalone Release APK (`v0.2.0`):** [Download `app-release.apk`](https://github.com/hzsherlock/exit-alarm/releases/download/v0.2.0/app-release.apk) (**46.31 MB**, `arm64-v8a`, SHA-256 `4BB9922A38AE50EFC22F6D21558307BE7E267E5D8E1A7805332A1D58F078A252`) — [GitHub Release v0.2.0](https://github.com/hzsherlock/exit-alarm/releases/tag/v0.2.0).
-- **Demo Video (2m 08s):** [Watch on YouTube](https://youtu.be/NZhYBDKf6tI) (live Xiaomi 13 Ultra capture with English narration & captions; see [DEMO_SCRIPT.md](./DEMO_SCRIPT.md)).
+Built solo end-to-end (Native Kotlin Android Widgets & WorkManager + Expo @solana/kit MWA + Cloudflare Worker CoinGecko Pro Engine) by İhsan Eymen Biltekin (18, independent developer).

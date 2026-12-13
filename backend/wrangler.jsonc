@@ -29,6 +29,6 @@
     "SIWS_DOMAIN": "exit-alarm.app",
     "SIWS_URI": "https://exit-alarm.app",
     "ANDROID_PACKAGE_NAME": "com.exitalarm.app",
-    "ANDROID_CERT_SHA256": ""
+    "ANDROID_CERT_SHA256": "32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E"
   }
 }

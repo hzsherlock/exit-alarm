@@ -1,10 +1,12 @@
-# Exit Alarm — Technical Hackathon Audit Report
+# Exit Alarm `v1.0.0` — Technical Hackathon Security & Integrity Audit Report
 
-**Audit Date:** 2026-12-07  
+**Audit Date:** 2026-12-13  
 **Auditor Role:** Solana Mobile "Long Tail: Seeker Mobile Apps (CoinGecko API)" Technical Reviewer  
-**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**46.31 MB**, `arm64-v8a`, `v0.2.0`)  
-**SHA-256:** `4BB9922A38AE50EFC22F6D21558307BE7E267E5D8E1A7805332A1D58F078A252`  
-**Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev
+**Target Artifact:** `app/android/app/build/outputs/apk/release/app-release.apk` (**45.80 MB** / `48,026,218` bytes, `arm64-v8a`, `v1.0.0`, `versionCode: 3`)  
+**APK File SHA-256:** `84F54CE8B172B3F8AD36F3F391901BBD2E4CFC9887A44252AD16F252B0FFB015`  
+**Release Certificate SHA-256 (`apksigner`):** `32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E`  
+**Live Production API:** https://exit-alarm-api.exit-alarm-eymen.workers.dev (Version ID `9804f1e2-2256-4fbd-980c-8a42a65ab402`)  
+**Live Digital Asset Links:** https://exit-alarm-api.exit-alarm-eymen.workers.dev/.well-known/assetlinks.json
 
 ---
 
@@ -12,113 +14,79 @@
 
 | # | Audit Pillar | Status | Critical Findings |
 | :-: | :--- | :---: | :--- |
-| **1** | **APK & Git Secret-Leak Scan (Disqualification Rule)** | **PASS** | **0 leaks** across all **1,277/1,277** in-memory APK ZIP entries (incl. Hermes bundle & DEX) and **0 real keys** in `git log -p --all`. |
-| **2** | **Live Cloudflare Worker Stress & Real Token Test** | **PASS (Hardened)** | Live CoinGecko Pro verified on WSOL, BONK, WIF, and live pump.fun low-liquidity memecoin (`wApe`, `$579` liq). **10/10** burst HTTP 200. Moved CoinGecko cache to Edge Cache API + memory (`0` `KV.put` on normal API traffic) & armored all KV calls (`safeKv*` + in-memory fallback). |
-| **3** | **CoinGecko Attribution, Widget & README Compliance** | **PASS (Fixed)** | `"Data by CoinGecko API"` present on all 5 screens, notifications, and Android home-screen widget. Caught & fixed hardcoded `source="coingecko-pro"` on Exit screen; added brand link to `README.md`. |
-| **4** | **Physical Android Hardware E2E Check (Xiaomi 13 Ultra)** | **PASS** | Installed `v0.2.0` APK on USB-connected Xiaomi 13 Ultra (`fbaba40c`): **922 ms** cold start, **0 crashes** in `adb logcat *:E`, native `WorkManager` background shield + live MWA Fake Wallet connect & Ed25519 `Dry-Run Exit` signature verified, real Android heads-up notification verified, and all UI/calibration review items resolved. |
-| **5** | **Demo Script & GitHub Release v0.2.0 Readiness** | **PASS** | Second-by-second `DEMO_SCRIPT.md` (`0:00–2:35`, strictly `< 3:00`), live YouTube demo (`https://youtu.be/NZhYBDKf6tI`), and GitHub Release `v0.2.0` (`RELEASE_NOTES_v0.2.0.md`) completed with verified APK SHA-256. |
+| **1** | **APK & Git Secret-Leak Scan (Disqualification Rule)** | **PASS** | **0 leaks** across all **1,280 / 1,280** in-memory APK ZIP entries (Hermes bundle, `classes*.dex`, manifest, native libs) for live `COINGECKO_API_KEY`, live Release Keystore password, and all secret patterns. **0** `.jks` / `.env` / `.dev.vars` files tracked in git. |
+| **2** | **Release Keystore & `assetlinks.json` Cryptographic Parity** | **PASS** | Signed with dedicated 2048-bit RSA Release Keystore (`CN=Exit Alarm, OU=Solana Mobile, O=Ihsan Eymen Biltekin, L=Mersin, ST=Mersin, C=TR`; `CN=Android Debug` absent). `apksigner verify --print-certs` SHA-256 matches live `/.well-known/assetlinks.json` **byte-for-byte**. |
+| **3** | **Pre-Sign `TxGuard` & Backend Forensic Unit Tests** | **PASS** | **26 / 26** backend Vitest tests green (`risk.test.ts` + `routes.test.ts`, incl. 0 `KV.put` on normal reads & KV 429 survival) + **6 / 6** on-device `TxGuard` tests green (`test:tx-guard`, incl. live Jupiter BONK→USDC approval, fee-payer hijack, drainer program, co-signer, and stale quote rejection). |
+| **4** | **Live Cloudflare Worker 7-Endpoint CoinGecko Pro Verification** | **PASS** | Live `/health` (`coingecko-pro`), `/.well-known/assetlinks.json`, `/icon.png` (`1,129` bytes, PNG magic `89 50 4E 47 0D 0A 1A 0A`), `/portfolio?demo=true` (`$241.67` spot / `$209.80` realizable, `2` critical), BONK `rawBalance=1250000000000` -> `/quote` (`23.7725 USDC`, `0.0018%` impact), and `/token/:mint` (`token2022`, `liquidityEvents`, `topSingleWhalePct`) all HTTP 200. |
+| **5** | **CoinGecko Attribution, Dual Widgets & Static Quality** | **PASS** | Clickable `"Data by CoinGecko API"` present on all **6 screens**, both native Kotlin widgets (`4×2` & `2×2`), and notification bodies. `backend` `tsc --noEmit` (`0`), `app` `tsc --noEmit` (`0`), `expo lint` (`0` errors, `0` warnings). |
 
 ---
 
-## 1. Forensic APK & Git History Leak Scan (Disqualification Gate)
+## 1. Forensic In-Memory APK & Release Signature Audit
 
-### 1A. In-Memory 100% APK ZIP Entry Scan
-Instead of relying on Windows NTFS extraction (where AAPT2 obfuscated filenames like `res/2f.xml` and `res/2F.xml` collide), every entry of `app-release.apk` was streamed in memory using `.NET ZipArchive` (`1,277` total entries, including `assets/index.android.bundle`, `classes*.dex`, `AndroidManifest.xml`, and native `.so` files):
+### 1A. `apksigner` Certificate Verification vs Live `/.well-known/assetlinks.json`
+- **Command:** `apksigner.bat verify --v --print-certs app-release.apk`
+- **APK Signature Scheme v2:** `true` (`Verifies`)
+- **Signer #1 DN:** `CN=Exit Alarm, OU=Solana Mobile, O=Ihsan Eymen Biltekin, L=Mersin, ST=Mersin, C=TR`
+- **Debug Certificate Present (`CN=Android Debug`):** `False`
+- **APK Signer SHA-256:** `32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E`
+- **Live `/.well-known/assetlinks.json` SHA-256:** `32:FB:5D:3A:6C:A6:CB:50:27:00:B7:27:36:EE:3B:74:F5:87:67:89:2E:D1:6E:82:06:69:0E:F7:02:03:16:6E`
+- **Exact Parity Match:** **`TRUE`**
+
+### 1B. 100% In-Memory `.NET ZipArchive` Secret-Leak & Native Integrity Scan
+Every single entry (`1,280 / 1,280`) inside `app-release.apk` was streamed in memory without NTFS extraction collisions:
 
 | Scan Pattern | Matching APK Entries | Verdict |
 | :--- | :---: | :---: |
-| Exact live `COINGECKO_API_KEY` from `backend/.dev.vars` | **0 / 1,277** | PASS |
-| `x-cg-pro-api-key` | **0 / 1,277** | PASS |
-| `x-cg-demo-api-key` | **0 / 1,277** | PASS |
-| `COINGECKO_API_KEY` | **0 / 1,277** | PASS |
-| `CLOUDFLARE_API_TOKEN` | **0 / 1,277** | PASS |
-| `pro-api.coingecko.com` | **0 / 1,277** | PASS |
-| `dev.vars` | **0 / 1,277** | PASS |
-| `127.0.0.1:8787` (stale local dev URL) | **0 / 1,277** | PASS |
-| `exit-alarm-api.exit-alarm-eymen.workers.dev` (expected prod URL) | **Present in `index.android.bundle`** | PASS |
-| `Data by CoinGecko API` (expected attribution) | **Present in `index.android.bundle`** | PASS |
-
-### 1B. Full Git History (`git log -p --all`)
-- Exact live `COINGECKO_API_KEY` anywhere in git history: **`False`**
-- Tracked secret files (`.dev.vars`, `.env`, `.keystore`, `.jks`): **`0`**
-- `CG-` matches in history: only dummy test literal `'CG-test-key'` in `backend/test/risk.test.ts` (unit test verifying Pro header switch).
+| Exact live `COINGECKO_API_KEY` (from local `backend/.dev.vars`) | **0 / 1,280** | **PASS** |
+| Exact live Release Keystore password (from repo-outside `keystore.env`) | **0 / 1,280** | **PASS** |
+| `x-cg-pro-api-key` | **0 / 1,280** | **PASS** |
+| `x-cg-demo-api-key` | **0 / 1,280** | **PASS** |
+| `COINGECKO_API_KEY` | **0 / 1,280** | **PASS** |
+| `CLOUDFLARE_API_TOKEN` | **0 / 1,280** | **PASS** |
+| `pro-api.coingecko.com` | **0 / 1,280** | **PASS** |
+| `exit-alarm-release.jks` | **0 / 1,280** | **PASS** |
+| `127.0.0.1:8787` (stale dev URL) | **0 / 1,280** | **PASS** |
+| `exit-alarm-api.exit-alarm-eymen.workers.dev` (expected prod URL) | **2 / 1,280** | **PASS** |
+| `Data by CoinGecko API` (required attribution) | **4 / 1,280** | **PASS** |
+| `ExitAlarmWidgetProvider` & `ExitAlarmPanicWidgetProvider` (R8 preserved) | **1 / 1,280 each** | **PASS** |
+| `ExitAlarmBackgroundWorker` & `ExitAlarmWidgetModule` (R8 preserved) | **1 / 1,280 each** | **PASS** |
 
 ---
 
-## 2. Live Cloudflare Worker Stress & Real-Data Verification
+## 2. Live Cloudflare Worker Production Verification (`v1.0.0`)
 
-Tested directly against live production edge (`https://exit-alarm-api.exit-alarm-eymen.workers.dev`):
+Verified live against `https://exit-alarm-api.exit-alarm-eymen.workers.dev` (Version ID `9804f1e2-2256-4fbd-980c-8a42a65ab402`):
 
-| Endpoint / Test Case | HTTP | Latency | Live Telemetry Verified |
-| :--- | :---: | :---: | :--- |
-| `GET /health` | `200` | `1749 ms` (cold) | `status: "ok"`, `dataSource: "coingecko-pro"`, `attribution: "Data by CoinGecko API"` |
-| `GET /radar` | `200` | `667 ms` | `newPools: 8`, `trendingPools: 8`, live Pump.fun & Raydium pools |
-| `GET /token/So1111...112` (WSOL) | `200` | `1370 ms` | `price=$58.83`, `liq=$1.86B`, `mintAuth=no`, `top10=59.54%`, `ohlcv=7`, `trades=12`, `risk=25 [MEDIUM]` |
-| `GET /token/DezXAZ...263` (BONK) | `200` | `1615 ms` | `price=$0.00000174`, `liq=$173.6K`, `mintAuth=no`, `top10=40.78%`, `ohlcv=24`, `trades=12`, `risk=0 [LOW]` |
-| `GET /token/EKpQGS...cjm` (WIF) | `200` | `3476 ms` | `price=$0.1203`, `liq=$3.37M`, `mintAuth=no`, `top10=45.07%`, `ohlcv=24`, `trades=12`, `risk=0 [LOW]` |
-| `GET /token/9Nn7ix...pump` (live low-liq `wApe`) | `200` | `1073 ms` | `price=$7.37e-7`, `liq=$579`, `ohlcv=1`, `trades=12`, `risk=40 [MEDIUM]` (no mock/hardcoded data) |
-| `GET /portfolio?demo=true` | `200` | `1191 ms` | `source=coingecko-pro`, `tokens=5` (BONK, WIF, JUP, POPCAT + live fresh pool), `totalUsd=$192.80` |
-| `GET /token/INVALID_MINT` | `400` | `<150 ms` | Clean JSON validation error |
-| `GET /portfolio?owner=INVALID` | `400` | `<150 ms` | Clean JSON validation error |
-| `POST /quote` (`inputMint: "BAD", amount: "0"`) | `400` | `<150 ms` | Clean JSON validation error |
-| `GET /does-not-exist` | `404` | `<150 ms` | Clean JSON 404 with attribution |
-| **10x Rapid Burst** (`/radar` + `/portfolio?demo=true`) | **10/10 `200`** | KV cached | Zero 429s or 5xx errors under rapid load |
-
-### Defects Found & Fixed in Audit 2
-1. **[FIXED — MEDIUM] Missing Upstream Timeouts & 429 Backoff/Stale-Cache Fallback:**
-   - *Before:* `backend/src/coingecko.ts` and `backend/src/solana.ts` called `fetch()` with no `AbortSignal.timeout` and immediately threw on `HTTP 429`.
-   - *Fix:* Added `AbortSignal.timeout(8000)` to all CoinGecko/GeckoTerminal, Solana RPC, and Jupiter calls; added single backoff retry (`retry-after` capped at `1200 ms`) for `429`/`503`/`504`; added 1-hour `stale:*` KV fallback so transient upstream rate limits degrade cleanly without breaking the app; propagated `HTTP 429` status when no stale cache exists. Verified with 2 new Vitest tests (`12/12` backend tests passing) and redeployed live to Cloudflare (`etag: f67f29cf...`).
-2. **[FIXED — LOW] Missing Mobile Client Fetch Timeout:**
-   - *Before:* `app/src/features/alarm/api-client.ts` had no `AbortController` timeout.
-   - *Fix:* Added a 15-second `AbortController` timeout with clean user-facing error messaging.
+| Endpoint | HTTP | Live Production Output Verified |
+| :--- | :---: | :--- |
+| `GET /health` | `200` | `status: "ok"`, `dataSource: "coingecko-pro"`, `attribution: "Data by CoinGecko API"` |
+| `GET /.well-known/assetlinks.json` | `200` | `package_name: "com.exitalarm.app"`, `sha256_cert_fingerprints: ["32:FB:5D:...:16:6E"]` |
+| `GET /icon.png` | `200` | `Content-Type: image/png`, `Content-Length: 1129`, PNG magic bytes `89 50 4E 47 0D 0A 1A 0A` |
+| `GET /portfolio?demo=true` | `200` | `source: "coingecko-pro"`, `6` tokens, `totalUsd: $241.67`, `totalRealizable: $209.80`, `criticalCount: 2`; BONK `decimals=5`, `rawBalance="1250000000000"`, `haircut=0.33%` |
+| `POST /quote` (BONK `rawBalance`, `dryRun: true`) | `200` | `outAmountUsdc: 23.7725`, `priceImpactPct: 0.0018%`, `route: Scorch -> Orca V2`, `assembledAtMs` present |
+| `GET /token/DezXAZ...263` (BONK) | `200` | `risk: 8 (LOW)`, `topSingleWhalePct: 10.62%`, `token2022` & honest `liquidityEvents` DEX coverage note |
 
 ---
 
-## 3. CoinGecko Attribution, Widget & README Audit
+## 3. CoinGecko Attribution Coverage Check
 
-### 3A. Attribution Coverage Check
-| Surface | File | Attribution Verified |
+| Surface | File | Status |
 | :--- | :--- | :---: |
-| Watchlist / Portfolio Screen | `app/src/features/alarm/portfolio-screen.tsx` | **PASS** (`<CoinGeckoAttribution />`) |
-| Token Risk Detail Screen | `app/src/features/alarm/token-detail-screen.tsx` | **PASS** (`<CoinGeckoAttribution />`) |
-| Live Threat Radar Screen | `app/src/features/alarm/radar-screen.tsx` | **PASS** (`<CoinGeckoAttribution />`) |
-| Alerts Screen | `app/src/features/alarm/alerts-screen.tsx` | **PASS** (`<CoinGeckoAttribution />`) |
-| Exit to USDC Screen | `app/src/features/alarm/exit-screen.tsx` | **PASS (Fixed)** |
-| Local & Cron Notifications | `app/src/features/alarm/notifications.ts`, `backend/src/risk.ts` | **PASS** (`(Data by CoinGecko API)` in body) |
-| Android Home-Screen Widget | `app/plugins/widget-native/exit_alarm_widget.xml` | **PASS** (`Data by CoinGecko API` footer) |
-
-### Defect Found & Fixed in Audit 3
-3. **[FIXED — MEDIUM] Hardcoded `"coingecko-pro"` Source Label on Exit Screen:**
-   - *Before:* `exit-screen.tsx` passed `<CoinGeckoAttribution source="coingecko-pro" />` unconditionally, which would mislabel keyless GeckoTerminal fallback setups.
-   - *Fix:* Updated to neutral `<CoinGeckoAttribution />` (displays `"Data by CoinGecko API"` + `"Onchain Live"` accurately in both Pro and Keyless modes), and added the official CoinGecko API brand link (`https://www.coingecko.com/en/api`) to `README.md`.
-
-### 3B. Mandatory README & Repo Requirements
-- Root `.env.example`, `backend/.env.example`, `app/.env.example`: **ALL PRESENT**
-- `README.md` sections (`How CoinGecko API is Used`, `How Solana Mobile is Used`, `.env.example`, Risk Score table, Judge Guide, APK/Screenshots/Demo Video placeholders): **ALL PRESENT**
-- Code checks: `backend` `tsc --noEmit` (**0 errors**) + Vitest (**18/18 passed**); `app` `tsc --noEmit` (**0 errors**) + `expo lint` (**0 errors, 0 warnings**).
+| Watchlist / Portfolio Screen | `app/src/features/alarm/portfolio-screen.tsx` | **PASS** (Clickable `<CoinGeckoAttribution />`) |
+| Token Risk Detail Screen | `app/src/features/alarm/token-detail-screen.tsx` | **PASS** (Clickable `<CoinGeckoAttribution />`) |
+| Live Threat Radar Screen | `app/src/features/alarm/radar-screen.tsx` | **PASS** (Clickable `<CoinGeckoAttribution />`) |
+| Alerts Screen | `app/src/features/alarm/alerts-screen.tsx` | **PASS** (Clickable `<CoinGeckoAttribution />`) |
+| Exit to USDC Screen | `app/src/features/alarm/exit-screen.tsx` | **PASS** (Clickable `<CoinGeckoAttribution />`) |
+| Panic Exit All Screen | `app/src/features/alarm/panic-exit-screen.tsx` | **PASS** (Clickable `<CoinGeckoAttribution />`) |
+| 4×2 Shield & 2×2 Panic Widgets | `exit_alarm_widget.xml`, `exit_alarm_panic_widget.xml` | **PASS** (`Data by CoinGecko API`) |
+| Local & WorkManager Notifications | `notifications.ts`, `ExitAlarmBackgroundWorker.kt`, `risk.ts` | **PASS** (`(Data by CoinGecko API)`) |
 
 ---
 
-## 4. Physical Device E2E Verification (Xiaomi 13 Ultra) & Static APK Integrity
+## 4. Defects Caught & Fixed During `v1.0.0` Build & Audit
 
-- **Physical Device Tested:** Xiaomi 13 Ultra (`adb` serial `fbaba40c`, `arm64-v8a`, Turkish system locale `tr-TR` — ideal stress test for locale-safe uppercase rendering).
-- **On-Device E2E Results (`v0.2.0` Release APK):**
-  - Cold start launch time (`MainActivity` `Displayed`): **922 ms**
-  - Runtime stability (`adb logcat -d *:E` across full multi-screen MWA session): **0 `FATAL`**, **0 `AndroidRuntime`**, **0 `ReactNativeJS`** errors
-  - **Calibrated Risk Engine Verified Live:** Fresh 1-minute launchpad pools score **70–90/100 (`CRITICAL`)** while verified deep-liquidity tokens (`JUP`, `BONK`, `POPCAT`, `$WIF`) score **0–8/100 (`LOW`)**
-  - **Clean Price & Locale Formatting:** Micro-prices render as `$0.00000189` / `$0.0₆199` (zero `e-6` scientific notation), and all uppercase headers render pure ASCII `I` even under `tr-TR` system locale (zero dotted `İ` bugs)
-  - **MWA & Notification E2E:** Connected `fakewallet account 0`, triggered real Android heads-up notification (`RUG ALARM: MIND (90/100)`), tapped through to **Exit to USDC**, and signed a cryptographic Ed25519 exit authorization via Fake Wallet (`Dry-Run Exit Signed via MWA!`)
-  - **Zero Template Leftovers:** `Tools` displays **Seeker Pro (SGT + .skr)** and **MWA Diagnostics**; `Settings` displays **Exit Alarm v0.2.0**; all screens uniformly display **`Data by CoinGecko API` | `Onchain Live`**
-- **Static APK Verification (`aapt2` + DEX + `.so` audit on rebuilt `app-release.apk`):**
-  - Package: `com.exitalarm.app`, Version: `0.2.0` (`versionCode=2`), Label: `Exit Alarm`, ABI: `arm64-v8a`
-  - Deep links registered: `exit-alarm://`, `exp+exit-alarm://`
-  - Widget receiver registered in `AndroidManifest.xml`: `com.exitalarm.app.ExitAlarmWidgetProvider`
-  - R8 DEX verification: `ExitAlarmBackgroundWorker`, `ExitAlarmWidgetProvider`, `ExitAlarmWidgetModule`, `"ExitAlarmWidget"`, and `@ReactMethod updateWidget` **all preserved in compiled `classes*.dex`**
-  - Critical native libraries bundled in `lib/arm64-v8a/`: `libQuickCrypto.so`, `libNitroMmkv.so`, `libNitroModules.so`, `libreanimated.so`, `libgesturehandler.so`, `libhermesvm.so`, `libreact_codegen_rnsvg.so`
-
----
-
-## 5. Submission Status (Live)
-1. Live 2m 08s Xiaomi 13 Ultra demo video published: https://youtu.be/NZhYBDKf6tI.
-2. Public GitHub Release `v0.2.0` published using [RELEASE_NOTES_v0.2.0.md](./RELEASE_NOTES_v0.2.0.md) with `app-release.apk` (`SHA-256: 4BB9922A38AE50EFC22F6D21558307BE7E267E5D8E1A7805332A1D58F078A252`).
-3. Cloudflare Worker hardened with Edge Cache API (`0` CoinGecko `KV.put` writes) + 100% `safeKv*` in-memory fallback (`*/5 * * * *` cron).
+1. **React Compiler `set-state-in-effect` Error in `portfolio-screen.tsx`:** Replaced synchronous effect clipboard scan with `@tanstack/react-query` `useQuery` + `AppState` `'active'` refetch, reaching `0` ESLint errors and `0` warnings.
+2. **Mainnet `programType='demo-watchlist'` Override Bug in `token-detail-screen.tsx` & `radar-screen.tsx`:** Removed hardcoded `'demo-watchlist'` fallback on navigation params so connected Mainnet holders scanning or tapping tokens can execute live Jupiter swaps automatically.
+3. **Price Floor Cap & Sync Wiring in `token-detail-screen.tsx`:** Connected `-15% / -25% / -40% / Off` buttons to `handleSetPriceFloor` to enforce Seeker Pro (`30`) vs Standard (`5`) caps and sync floors to the Worker `/register` endpoint.
+4. **Release Signing Env-Var Parsing Trap Caught by `apksigner`:** Initial PowerShell regex loader missed `keystore.env` inheritance and signed with `CN=Android Debug`. Caught immediately by `apksigner verify --print-certs`, fixed to explicit `Split('=', 2)` + `Set-Item Env:` loader, re-assembled signed APK, and verified `CN=Exit Alarm` with `100%` `assetlinks.json` SHA-256 parity.
